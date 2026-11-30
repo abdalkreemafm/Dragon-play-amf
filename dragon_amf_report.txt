@@ -1,0 +1,520 @@
+تقرير الفحص الفني وتصميم قاعدة البيانات — مشروع Dragon AMF
+================================================================
+ملاحظة: هذا التقرير مبني حصراً على ما هو موجود فعلاً في الكود الحالي للمشروع بدون إضافة أو اختراع أي عناصر غير موجودة.
+
+================================================================
+الخطوة 1: فحص المشروع الموجود بالكامل
+================================================================
+
+تم فحص الملفات والمسارات التالية بالكامل:
+- إعدادات وتخزين الخادم: server.ts، server/db.ts، server/coordinator.ts، server/security.ts، وملف قاعدة البيانات الحالي .data/game_db.json (يحتوي حالياً على 289 بايت بهيكل فارغ: players, alliances, auctions, competition بدون أي سجلات مخزنة).
+- الأنواع والبيانات والمحرك: src/types/game.ts، src/engine/types.ts، src/data/gameData.ts، src/utils/economyEngine.ts، src/engine/storage.ts، src/engine/gameCoordinator.ts، src/engine/dragonActions.ts، src/engine/eggsActions.ts، src/engine/tasksArenaActions.ts، src/engine/allianceActions.ts، src/engine/tickEngine.ts، src/engine/economyHelpers.ts.
+- وحدة التحكم والشبكة والخدمات: src/hooks/useGameController.ts، src/utils/cryptoVault.ts، src/utils/telegram.ts، src/services/firebaseService.ts (موجود في المشروع لكنه غير مستورد أو مستدعى في أي ملف).
+- جميع الشاشات والنوافذ: src/App.tsx، src/components/TitleScreen.tsx، src/components/tabs/DucksTab.tsx، src/components/tabs/EggsTab.tsx، src/components/tabs/ArenaTab.tsx، src/components/tabs/GodsTab.tsx، ملفات src/components/tabs/alliance/* التسعة، src/components/tabs/TasksTab.tsx، src/components/tabs/MarketTab.tsx، src/components/market/DragonExchangeIndex.tsx، src/components/modals/GameModals.tsx، src/components/modals/RankingsModal.tsx، وملفات الرسم src/components/art/*.
+
+الأرقام والأزرار التي تظهر في الشريط العلوي فعلاً (src/App.tsx):
+- الأرقام الظاهرة في الشريط العلوي فقط:
+  1. طعام التنين (state.corn)
+  2. النجوم (state.stars)
+  (لا يظهر dmdTotal ولا duckGold ولا breedingEggs ولا القوة في الشريط العلوي، بل تظهر داخل التبويبات والنوافذ المختصة).
+- الأزرار الموجودة في الشريط العلوي:
+  1. زر ملف اللاعب والإعدادات (🐉 + state.username على الشاشات المتوسطة فما فوق)
+  2. زر المحفظة (صندوق AMF والمحفظة)
+  3. زر التصنيفات والمسابقات
+  4. زر كتم الصوت
+
+================================================================
+الخطوة 2: تقرير "ما هو موجود فعلاً"
+================================================================
+
+1) جدول الشاشات الموجودة فعلاً:
+
+| الشاشة الموجودة | ما فيها فعلاً | ما هي الموارد التي تظهر فيها | ما هي الأزرار التي فيها |
+| :--- | :--- | :--- | :--- |
+| شاشة البداية (TitleScreen) | واجهة الترحيب بشعار DRAGON × AMF، ملخص القواعد، ونوع الحساب المتصل عبر تيليجرام أو المحلي | لا تعرض أرصدة، تعرض حالة الجلسة واللاعب | ابدأ اللعب / متابعة الرحلة |
+| الشريط العلوي والسفلي (App.tsx) | شريط علوي ثابت بأزرار الملف الشخصي والمحفظة والتصنيفات والصوت، وشريط تنقل سفلي من 6 تبويبات، وبطاقة إشعار الإيصال/الحالة | corn (طعام التنين)، stars (النجوم ★) | أزرار الشريط العلوي (الإعدادات/الإيقاف، المحفظة، التصنيفات، الصوت) + تبويبات: التنانين، البيض، الحلبة، السرب، المهام، المتجر |
+| التنانين (DucksTab) | 4 أقسام فرعية (التطوير MAIN، النجوم ★ CUSTOM، دمج XL MERGE، الخزانة VAULT). بطاقة تنين كبير 2D قابل للنقر المباشر للإطعام (بدون زر إطعام منفصل)، شريط تقدم المستوى والنسبة وAMF وبيض التزاوج، عداد إعادة ضبط التكلفة أسفل التنين، شريط خانات أفقي غير محدود يتوسع مع امتلاك التنانين مع نظام قفل الخانات، ترقية XL/XXL، الخدمات والمكافآت داخل قسم النجوم، وطرح التنين في المزاد | dmdTotal (AMF)، corn (الطعام)، stars (النجوم ★)، breedingEggs (بيض التزاوج 🥚)، ومفاتيح/صناديق الخدمات في قسم النجوم | التطوير، النجوم ★، دمج XL، الخزانة (N)، النقر على صورة التنين الكبير (إطعام/تطوير/جني AMF عند ★10)، ترقية بحجم XL/XXL، بيع التنين في مزاد التنانين، اختيار خانات التنانين + فتح الخانة، استعراض/دمج XL، أزرار الخدمات (إمداد +250⚡، بطاقة الموسم، الهدية اليومية، صندوق إضافي، مكافأة زمنية)، أزرار الخزانة (إخراج / تحديد) |
+| البيض (EggsTab) | منتج البيض بالضغط مع شريط الطاقة الزمنية، طابور البيض الفائض (eggQueue)، شبكة دمج 5×6 (30 خانة مع خانات مقفلة تفتح بالنجوم وصناديق إمداد chest)، 3 بطاقات طلبات التنانين العلوية (godOrders)، ومضاعف Blitz | corn (تكلفة التوليد وعائد البيع)، stars (فتح الخانات وصناديق الكنوز)، duckGold (مكافآت بعض الطلبات والبيع المتقدم)، طاقة المولد | زر توليد البيض، دمج تلقائي (يستخدم autoMergeBoosters)، مطرقة (تستخدم hammerBoosters)، خلايا الشبكة الـ30 (سحب/دمج/تحديد/فتح)، أزرار تسليم الطلبات الـ3 أو تخطي الطلب، أزرار بيع، أزرار طابور الانتظار، ونافذة فتح صندوق الإمداد (فتح مجاني / فتح بالنجوم) |
+| الحلبة (ArenaTab) | 3 أنماط (نزال حي DUEL ضد منافسين، سباق 4 تنانين RACE، الدوري LEAGUES). بطاقات مقارنة الصحة والضربة والحاسمة وتأثير AMF والسرب، قتال تفاعلي بمؤشر شحن هجوم الخصم (enemyTelegraph)، سباق مضمار بـ 4 مسارات، وجدول رتب الدوري الـ5 مع الترتيب العالمي للاعبين | corn (رسوم الدخول وجوائز الفوز)، stars (مكافآت بعض الرتب والفعاليات)، duckGold (جوائز الدوري)، نقاط الدوري league.points | تبويبات نزال / سباق / الدوري، اختيار الخصم، بدء النزال الحي، هجوم، صد مضاد، استخدام المهارة، انسحاب، انطلاق السباق، اندفاع سريع، تفعيل التوربو، عرض الكل والأسراب والمسابقات ← |
+| السرب (GodsTab و alliance/*) | حالة عدم الانضمام: تصفح الأسراب العامة، البحث بالاسم/الرمز، إنشاء سرب جديد، الانضمام برمز سري. حالة الانضمام: لوحة السرب (OVERVIEW)، تنين السرب الجماعي (SWARM_DRAGON من Lv.1 إلى Lv.50)، الأبحاث والمواهب (RESEARCH)، زعيم السرب (BOSS)، الحرب والخريطة والغزوات (WAR_MAP)، الهدايا والتعاونيات (REWARDS)، الأعضاء والترقيات والطلبات (MEMBERS)، الدردشة والسجل (CHAT) | corn، stars، duckGold، pack.treasuryCorn، pack.ledger.vaultGold، pack.ledger.techPointsPool، pack.allianceCoins، pack.activityPoints، pack.contributionTotal | إنشاء سرب، انضمام، دخول برمز، تبويبات السرب الـ8، تبرع (3 فئات)، مهاجمة الزعيم، تمويل/ترقية التقنية، تفعيل الموهبة، إطلاق/تعزيز الغزوة، احتلال موقع، تبرع لتنين السرب، جمع الأرباح، إرسال رسالة، أزرار الإدارة (ترقية/طرد/موافقة/تعديل الشروط/مغادرة) |
+| المهام (TasksTab) | 3 أقسام فرعية: المهام TASKS (يومية وإنجازات)، التحديات CHALLENGES (ترتيب الإطعام الحقيقي + عجلة التنانين WHEEL)، الأصدقاء FRIENDS (دعوات ومكافآت يومية ورابط تيليجرام). مع نافذة بطاقات المظهر (itemsDrawer) ونافذة عملة المظهر (FlipCoin) ونافذة الرمز الترويجي (PromoCode) | corn، stars، duckGold، stats.medals (الميداليات 🏅)، flipCoins (عملات المظهر)، stats.autoMergeBoosters، stats.hammerBoosters | المهام، التحديات، الأصدقاء، استلام، بطاقات المظهر (تبديل، اقلب العملة)، عجلة التنانين (تدوير 100🏅، عملاقة X10 100★)، دعوة صديق عادي، صديق باشتراك مميز، مشاركة عبر تيليجرام، نسخ رابط الدعوة، تفعيل رمز ترويجي |
+| المتجر والمزاد (MarketTab و DragonExchangeIndex) | 3 أقسام فرعية: مزاد التنانين P2P، باقات النجوم والمحفظة، التعزيزات والبطاقات. يحتوي قسم المزاد على مؤشر بورصة التنانين (DRX)، فلتر الندرة، إنشاء مزاد من قائمة تنانين اللاعب أو طرح فوري، وبطاقات المزادات الحية بمؤقت 30 ثانية | corn (عملة المزايدة)، stars (الشراء الفوري والباقات والعملات)، duckGold (شراء بعض الباقات)، dmdTotal، wallet.gram، stats.keys/hearts | تبويبات المزاد/الباقات/التعزيزات، أزرار فلتر الندرة، طرح تنين في المزاد، زايد، شراء فوري، استلام التنين، تحصيل الأرباح، إلغاء، تحديث، أزرار شراء باقات النجوم والتعزيزات والصناديق وتنين Royal الأسطوري |
+| النوافذ المنبثقة (GameModals و RankingsModal) | نوافذ: الإعدادات (SETTINGS)، صندوق AMF والمحفظة (WALLET)، الحدث الأسبوعي والبطولة (TOURNAMENT)، بطاقة الموسم (BATTLE_PASS)، جدول الغنائم غير المتصلة (OFFLINE)، الدليل/التصنيفات (RankingsModal بـ3 تبويبات: اللاعبون، الأسراب، المسابقات) | dmdTotal، duckGold، corn، stars، tournament.score، battlePass.xp/level، wallet.gram، treasury.reserveUsd/opsUsd | حفظ/مزامنة، فتح/تبديل الصوت، استلام عوائد عدم الاتصال، استلام جائزة البطولة، تفعيل البطاقة المميزة، استلام مكافأة المستوى، تبويبات التصنيفات (اللاعبون، الأسراب، المسابقات) وأزرار الفرز (القوة، الدوري، AMF، الخزينة، الأعضاء، نقاط البطولة، تحدي الإطعام) |
+
+2) قائمة الموارد الموجودة فعلاً في الكود الآن (20 نوعاً من الموارد والأرصدة):
+- هل يوجد DMD (AMF)؟ نعم — اسمه الحقيقي في الكود: state.dmdTotal (تُمنح عند وصول التنين إلى ★10 أو عبر الخزانة/بعض الباقات، ولا يتم تعدينها بالساعة).
+- هل يوجد Gems (الجواهر / ذهب التنين)؟ نعم — اسمه الحقيقي في الكود: state.duckGold (تظهر في الواجهة غالباً بأيقونة 💎 كذهب التنين).
+- هل يوجد Stars (النجوم)؟ نعم — اسمه الحقيقي في الكود: state.stars (تظهر في الشريط العلوي بأيقونة ★).
+- هل يوجد Energy (طعام التنين / الطاقة)؟ نعم — اسمه الحقيقي في الكود: state.corn (طعام التنين ⚡/🍖 ويظهر في الشريط العلوي، إضافةً إلى طاقة المولد state.generatorEnergy).
+- هل يوجد Eggs (البيض)؟ نعم، بنوعين منفصلين:
+  * بيض التزاوج لتسريع الترقية: state.breedingEggs (🥚).
+  * بيض شبكة الدمج: state.grid[i].item و state.eggQueue (egg_1 إلى egg_8 و chest).
+- هل يوجد Power (القوة القتالية)؟ نعم (قيمة محسوبة وليست مورداً يُنفق) — تُحسب عبر getDuckCombatStats(...).totalPowerScore وتُرسل للخادم باسم powerRating، إضافةً لقوة السرب state.pack.power.
+- بقية الموارد الفعلية في الكود (state.stats و state.pack و state.wallet و state.treasury و state.flipCoins):
+  * الميداليات: state.stats.medals (🏅)
+  * القلوب: state.stats.hearts (❤️)
+  * المفاتيح: state.stats.keys (🗝️)
+  * رسائل الشرف: state.stats.honorLetters
+  * عملات التغيير: state.stats.coinsOfChange
+  * معززات الدمج التلقائي: state.stats.autoMergeBoosters
+  * معززات المطرقة: state.stats.hammerBoosters
+  * عملات المظهر (FlipCoins): state.flipCoins[].count
+  * خزينة طعام السرب: state.pack.treasuryCorn
+  * ذهب خزينة السرب: state.pack.ledger.vaultGold
+  * نقاط تقنية السرب: state.pack.ledger.techPointsPool
+  * عملات السرب: state.pack.allianceCoins
+  * نقاط نشاط السرب: state.pack.activityPoints
+  * مساهمة السرب: state.pack.contributionTotal
+  * محفظة Gram والمخزون: state.wallet.gram، state.treasury.reserveUsd، state.treasury.opsUsd
+
+3) قائمة التنانين الموجودة فعلاً:
+- الرسومات الفعلية (2D ثابتة حسب الندرة في DRAGON_RARITY_ARTWORKS):
+  * COMMON (عادي): /assets/aistudio/_____3d0392f9.png
+  * UNCOMMON (نادر): /assets/aistudio/_____e389eb71.png
+  * RARE (ملحمي): /assets/aistudio/_______655c1976.png
+  * EPIC (أسطوري): /assets/aistudio/_______09561691.png
+  * LEGENDARY (خرافي): /assets/aistudio/_______5261d0f3.png
+- كتالوج المظاهر/السلالات (SKIN_CATALOG) — 14 نوعاً:
+  aqua, lilac, classic, dj, cupid, pumpkin, gamer, skeleton, bride, cool, pharaoh, royal, coffee, ninja.
+  (تمت إزالة واجهة اختيار المظهر والعتاد والهالة من DucksTab، لكن حقول skin و gear و aura ما زالت موجودة في البيانات).
+- التنانين الابتدائية عند بدء اللعب (createInitialGameState — 3 تنانين):
+  1. dragon_solar_1: تنين النار الذهبي — classic، الندرة COMMON، المستوى 1، التقدم 0/100، القوة 125.
+  2. dragon_aqua_1: تنين البحار السماوي — aqua، الندرة UNCOMMON، المستوى 2، التقدم 12/200، القوة 210.
+  3. dragon_lilac_1: تنين السديم الليلكي — lilac، الندرة RARE، المستوى 3، التقدم 18/300، المهارة 2، القوة 310.
+  (وعند خلو القائمة يتم إنشاء تنين طارئ duck_starter_<ts>).
+- التنانين القابلة للاقتناء من اللعب والمتجر والمزاد والبطولة:
+  * تنين pkg_legendary_dragon من المتجر وتنين المستوى 15 من BattlePass (الاسم: التنين الملكي الأسطوري، royal، الندرة LEGENDARY، المستوى 3).
+  * التنانين المفقوسة عبر الاستدعاء الفوري (UNCOMMON أو RARE).
+  * التنانين المدموجة في دمج XL (دمج 4 تنانين بمستوى 5 لإنتاج XL أو XXL).
+  * تنانين المزاد المشتراة (dragon_p2p_* / dragon_won_p2p_*).
+  * تنين السرب الجماعي (pack.swarmDragon): ليفاياثان السرب الأعظم، يتطور من المستوى 1 حتى 50 بعد التبرع بـ 4 تنانين.
+- المستويات والتدرج:
+  * الندرات الخمس: COMMON, UNCOMMON, RARE, EPIC, LEGENDARY.
+  * المستويات الأساسية: 1 إلى 5 (متطلبات الإطعام: 100، 200، 300، 400، 500 + مؤقت تزاوج 24 ساعة breedingEndsAt أو تجاوزه عبر breedingEggs).
+  * مستويات النجوم المخصصة (customLevel): من 0 إلى 10 (★10 تنقل التنين إلى customizedVault وتُضيف dmdTotal للاعب).
+  * أحجام التنين (sizeTier): NORMAL, XL, XXL.
+
+4) قائمة المزادات الموجودة فعلاً وكيف تعمل:
+نعم، يوجد نظام مزاد فعلي (P2P Auction) في الكود والخادم:
+- يُخزن في الخادم ضمن db.auctions في .data/game_db.json عبر نقاط النهاية /api/auctions و /api/auctions/create و /api/auctions/action (بينما state.marketListings القديمة تبقى فارغة []).
+- يطرح البائع تنيناً (بحد أقصى 5 مزادات نشطة) مع خصم رسوم إدراج 2% (حد أقصى 250⚡).
+- المرحلة 1 (DESCENDING عند bidCount === 0): ينخفض السعر كل 30 ثانية بنسبة 5% (حد أدنى 25⚡) حتى الحد الأدنى minStartCorn أو 40% من سعر البداية.
+- المرحلة 2 (BIDDING عند bidCount > 0): أي مزايدة ترفع السعر +5% (حد أدنى +50⚡) وتعيد ضبط مؤقت الـ 30 ثانية؛ عند انتهائها بدون مزايدة أعلى يصبح المزاد SOLD لأعلى مزايد.
+- الشراء الفوري (BUY_NOW): ينهي المزاد فوراً بدفع buyNowStars بالنجوم.
+- الاستلام والتحصيل والإلغاء: يستلم المشتري التنين (CLAIM_BUYER)، ويحصل البائع الأرباح بعد ضريبة 8% (CLAIM_SELLER)، أو يلغي المزاد قبل وجود مزايدات (CANCEL).
+
+5) قائمة الأسراب (Alliances) الموجودة فعلاً وكيف تعمل:
+نعم، يوجد نظام أسراب هجين (جزئي على الخادم + جزئي محلي):
+- يُحفظ ويتشارك على الخادم (db.alliances): الهوية (id, packName, motto, emblemId, visibility, inviteCode بصيغة DRG-XXXXXX)، القائد (leaderPublicId, leaderName)، شروط الانضمام، المستوى والخبرة والقوة، الخزينة (treasuryCorn, vaultGold, techPointsPool)، زعيم السرب (bossLevel, bossHp, bossMaxHp)، الأعضاء وأدوارهم (LEADER/OFFICER/MEMBER)، الدردشة (messages)، والسجلات (logs, auditLogs).
+- يعمل محلياً فقط في جهاز اللاعب (state.pack): تنين السرب (swarmDragon)، التقنيات والأبحاث (techLevels, techFunding, activeResearch)، المواهب (talents)، الغزوات والمواقع المحتلة (activeRally, occupiedSites, mapCooldowns)، المهام التعاونية والهدايا وعوائد السرب (coopProgress, claimedCoopGoals, gifts, rewardPool, lastDividendAt, allianceCoins, activityPoints, contributionTotal, claimedActivityChests, claimedAllianceQuests, convertedBlessingIds).
+
+6) قائمة المسابقات والتصنيفات الموجودة فعلاً وكيف تعمل:
+نعم، توجد 3 قوائم مسابقات وتصنيفات فعلية:
+1. المسابقة/البطولة الدورية (db.competition): دورة كل 24 ساعة (cycleId, cycleNumber, startedAt, endsAt) تجمع نقاط اللاعبين عبر PLAYER_SYNC في scoresByPublicId، مع حدث عطلة/فعالية دوار كل 12 ساعة (activeEventIndex, eventEndsAt).
+2. التصنيف العالمي للاعبين (leaderboardPlayers): من db.players عبر /api/leaderboard، يُفرز حسب القوة (powerRating) أو الدوري (leaguePoints) أو AMF (dmdTotal).
+3. تحدي الإطعام (feedChallenges): ترتيب اللاعبين حسب إجمالي مرات الإطعام (totalFeeds).
+
+================================================================
+الخطوة 3: تصميم قاعدة البيانات بناءً على الموجود فعلاً فقط
+================================================================
+
+| اسم الجدول | اسم العمود | النوع | موجود في الكود الآن أم جديد؟ |
+| :--- | :--- | :--- | :--- |
+| players | actor_key | TEXT PRIMARY KEY | موجود في الكود الآن (player.actorKey) |
+| players | public_id | TEXT UNIQUE NOT NULL | موجود في الكود الآن (player.publicId) |
+| players | telegram_id_hash | TEXT UNIQUE | موجود في الكود الآن (telegramIdHash) |
+| players | username | TEXT NOT NULL | موجود في الكود الآن (displayName / state.username) |
+| players | avatar_url | TEXT | موجود في الكود الآن (avatarUrl) |
+| players | is_premium | BOOLEAN NOT NULL | موجود في الكود الآن (is_premium) |
+| players | corn | DOUBLE PRECISION NOT NULL | موجود في الكود الآن (state.corn) |
+| players | stars | INTEGER NOT NULL | موجود في الكود الآن (state.stars) |
+| players | duck_gold | INTEGER NOT NULL | موجود في الكود الآن (state.duckGold) |
+| players | dmd_total | DOUBLE PRECISION NOT NULL | موجود في الكود الآن (state.dmdTotal) |
+| players | breeding_eggs | INTEGER NOT NULL | جديد في الخادم (موجود في GameState فقط) |
+| players | generator_energy | DOUBLE PRECISION NOT NULL | جديد في الخادم (موجود في GameState فقط) |
+| players | last_energy_tick | BIGINT NOT NULL | جديد في الخادم (موجود في GameState فقط) |
+| players | unlocked_slots | INTEGER NOT NULL | جديد في الخادم (موجود في GameState فقط) |
+| players | active_duck_index | INTEGER NOT NULL | جديد في الخادم (موجود في GameState فقط) |
+| players | league_points | INTEGER NOT NULL | موجود في الكود الآن (leaguePoints) |
+| players | league_wins | INTEGER NOT NULL | جديد في الخادم (موجود في state.league.wins فقط) |
+| players | league_races_won | INTEGER NOT NULL | جديد في الخادم (موجود في state.league.racesWon فقط) |
+| players | total_feeds | INTEGER NOT NULL | موجود في الكود الآن (totalFeeds) |
+| players | daily_activity_points | INTEGER NOT NULL | موجود في الكود الآن (dailyActivityPoints) |
+| players | tournament_score | INTEGER NOT NULL | موجود في الكود الآن (tournamentScore) |
+| players | tournament_cycle_id | TEXT NOT NULL | موجود في الكود الآن (tournamentCycleId) |
+| players | alliance_id | TEXT | موجود في الكود الآن (player.allianceId) |
+| players | donations_today | INTEGER NOT NULL | موجود في الكود الآن (player.donationsToday) |
+| players | boss_attacks_today | INTEGER NOT NULL | موجود في الكود الآن (player.bossAttacksToday) |
+| players | last_daily_reset_date | TEXT NOT NULL | جديد في الخادم (موجود في state.stats.lastResetDate فقط) |
+| players | stats_json | JSONB NOT NULL | جديد في الخادم (medals, hearts, keys, boosters, إلخ) |
+| players | wallet_and_treasury_json | JSONB NOT NULL | جديد في الخادم (wallet, treasury, battlePass, activeBuffs, إلخ) |
+| players | last_active_at | BIGINT NOT NULL | موجود في الكود الآن (state.lastActiveAt / updatedAt) |
+| player_dragons | id | TEXT PRIMARY KEY | موجود في الكود الآن (dragon.id) |
+| player_dragons | owner_actor_key | TEXT NOT NULL | موجود في الكود الآن |
+| player_dragons | location | TEXT NOT NULL | جديد في الخادم (ACTIVE_SLOT أم VAULT) |
+| player_dragons | slot_index | INTEGER | جديد في الخادم (DuckInstance.slotIndex) |
+| player_dragons | name | TEXT NOT NULL | موجود في الكود الآن (dragon.name) |
+| player_dragons | skin | TEXT NOT NULL | موجود في الكود الآن (dragon.skin) |
+| player_dragons | rarity | TEXT NOT NULL | موجود في الكود الآن (dragon.rarity) |
+| player_dragons | size_tier | TEXT NOT NULL | موجود في الكود الآن (dragon.sizeTier) |
+| player_dragons | level | INTEGER NOT NULL | موجود في الكود الآن (dragon.level) |
+| player_dragons | custom_level | INTEGER NOT NULL | موجود في الكود الآن (dragon.customLevel) |
+| player_dragons | skill_level | INTEGER NOT NULL | موجود في الكود الآن (dragon.skillLevel) |
+| player_dragons | training_level | INTEGER NOT NULL | موجود في الكود الآن (dragon.trainingLevel) |
+| player_dragons | gear | TEXT NOT NULL | موجود في الكود الآن (dragon.gear) |
+| player_dragons | aura | TEXT | موجود في الكود الآن (dragon.aura) |
+| player_dragons | feeds_progress | INTEGER NOT NULL | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | feeds_required | INTEGER NOT NULL | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | feed_clicks_since_reset | INTEGER NOT NULL | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | cost_reset_ends_at | BIGINT NOT NULL | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | level_feeds_completed | INTEGER NOT NULL | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | breeding_ends_at | BIGINT | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | breeding_next_level | INTEGER | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | last_breeding_egg_at | BIGINT | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | power_rating | INTEGER NOT NULL | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_dragons | unlocked_at | BIGINT | جديد في الخادم (موجود في DuckInstance فقط) |
+| player_grid_cells | owner_actor_key | TEXT NOT NULL | جديد في الخادم (state.grid) |
+| player_grid_cells | cell_index | INTEGER NOT NULL | جديد في الخادم (GridCell.index) |
+| player_grid_cells | item | TEXT | جديد في الخادم (GridCell.item) |
+| player_grid_cells | locked | BOOLEAN NOT NULL | جديد في الخادم (GridCell.locked) |
+| player_grid_cells | chest_ready_at | BIGINT | جديد في الخادم (state.snackChestReadyAt) |
+| player_egg_queue | id | BIGINT GENERATED ALWAYS AS IDENTITY | جديد في الخادم (state.eggQueue) |
+| player_egg_queue | owner_actor_key | TEXT NOT NULL | جديد في الخادم |
+| player_egg_queue | position | INTEGER NOT NULL | جديد في الخادم |
+| player_egg_queue | item | TEXT NOT NULL | جديد في الخادم |
+| player_god_orders_and_cards | owner_actor_key | TEXT PRIMARY KEY | جديد في الخادم (state.gods و state.godOrders) |
+| player_god_orders_and_cards | gods_json | JSONB NOT NULL | جديد في الخادم |
+| player_god_orders_and_cards | god_orders_json | JSONB NOT NULL | جديد في الخادم |
+| player_tasks_and_claims | owner_actor_key | TEXT PRIMARY KEY | جديد في الخادم |
+| player_tasks_and_claims | tasks_json | JSONB NOT NULL | جديد في الخادم (DailyTask[]) |
+| player_tasks_and_claims | flip_coins_json | JSONB NOT NULL | جديد في الخادم (FlipCoinPack[]) |
+| player_tasks_and_claims | claimed_ids_json | JSONB NOT NULL | جديد في الخادم (unlockedSkins/claimedTiers/promos/bundles) |
+| player_escrow_bids | auction_id | TEXT NOT NULL | جديد في الخادم (state.myActiveBids) |
+| player_escrow_bids | bidder_actor_key | TEXT NOT NULL | جديد في الخادم |
+| player_escrow_bids | escrowed_corn | INTEGER NOT NULL | جديد في الخادم |
+| player_escrow_bids | updated_at | BIGINT NOT NULL | جديد في الخادم |
+| alliances | id | TEXT PRIMARY KEY | موجود في الكود الآن (alliance.id) |
+| alliances | pack_name | TEXT NOT NULL | موجود في الكود الآن (alliance.packName) |
+| alliances | motto | TEXT NOT NULL | موجود في الكود الآن (alliance.motto) |
+| alliances | emblem_id | TEXT NOT NULL | موجود في الكود الآن (alliance.emblemId) |
+| alliances | visibility | TEXT NOT NULL | موجود في الكود الآن (PUBLIC / SECRET) |
+| alliances | invite_code | TEXT UNIQUE NOT NULL | موجود في الكود الآن (alliance.inviteCode) |
+| alliances | leader_public_id | TEXT NOT NULL | موجود في الكود الآن (alliance.leaderPublicId) |
+| alliances | leader_name | TEXT NOT NULL | موجود في الكود الآن (alliance.leaderName) |
+| alliances | join_conditions_json | JSONB NOT NULL | موجود في الكود الآن (alliance.joinConditions) |
+| alliances | level | INTEGER NOT NULL | موجود في الكود الآن (alliance.level) |
+| alliances | xp | INTEGER NOT NULL | موجود في الكود الآن (alliance.xp) |
+| alliances | power | INTEGER NOT NULL | موجود في الكود الآن (alliance.power) |
+| alliances | treasury_corn | INTEGER NOT NULL | موجود في الكود الآن (alliance.treasuryCorn) |
+| alliances | vault_gold | INTEGER NOT NULL | موجود في الكود الآن (alliance.vaultGold) |
+| alliances | tech_points_pool | INTEGER NOT NULL | موجود في الكود الآن (alliance.techPointsPool) |
+| alliances | boss_level | INTEGER NOT NULL | موجود في الكود الآن (alliance.bossLevel) |
+| alliances | boss_hp | INTEGER NOT NULL | موجود في الكود الآن (alliance.bossHp) |
+| alliances | boss_max_hp | INTEGER NOT NULL | موجود في الكود الآن (alliance.bossMaxHp) |
+| alliances | swarm_dragon_json | JSONB NOT NULL | جديد في الخادم (state.pack.swarmDragon) |
+| alliances | tech_and_talents_json | JSONB NOT NULL | جديد في الخادم (techLevels, techFunding, activeResearch, talents) |
+| alliances | war_and_coop_json | JSONB NOT NULL | جديد في الخادم (activeRally, occupiedSites, coopProgress, rewardPool, gifts) |
+| alliances | created_at | BIGINT NOT NULL | موجود في الكود الآن (alliance.createdAt) |
+| alliance_members | alliance_id | TEXT NOT NULL | موجود في الكود الآن (memberPublicIds) |
+| alliance_members | player_public_id | TEXT NOT NULL | موجود في الكود الآن (memberPublicIds) |
+| alliance_members | role | TEXT NOT NULL | موجود في الكود الآن (memberRoles) |
+| alliance_members | alliance_coins | INTEGER NOT NULL | جديد في الخادم (state.pack.allianceCoins) |
+| alliance_members | activity_points | INTEGER NOT NULL | جديد في الخادم (state.pack.activityPoints) |
+| alliance_members | contribution_total | INTEGER NOT NULL | جديد في الخادم (state.pack.contributionTotal) |
+| alliance_members | joined_at | BIGINT NOT NULL | جديد في الخادم |
+| alliance_messages | id | TEXT PRIMARY KEY | موجود في الكود الآن (messages[].id) |
+| alliance_messages | alliance_id | TEXT NOT NULL | موجود في الكود الآن |
+| alliance_messages | sender_public_id | TEXT NOT NULL | موجود في الكود الآن (senderUid) |
+| alliance_messages | sender_name | TEXT NOT NULL | موجود في الكود الآن (senderName) |
+| alliance_messages | text | TEXT NOT NULL | موجود في الكود الآن (messages[].text) |
+| alliance_messages | created_at | BIGINT NOT NULL | موجود في الكود الآن (messages[].createdAt) |
+| alliance_logs | id | TEXT PRIMARY KEY | موجود في الكود الآن (logs[].id) |
+| alliance_logs | alliance_id | TEXT NOT NULL | موجود في الكود الآن |
+| alliance_logs | kind | TEXT NOT NULL | موجود في الكود الآن (LOG أم AUDIT) |
+| alliance_logs | text | TEXT NOT NULL | موجود في الكود الآن (logs[].text / auditLogs[].summary) |
+| alliance_logs | actor_name | TEXT | موجود في الكود الآن (auditLogs[].actorName) |
+| alliance_logs | created_at | BIGINT NOT NULL | موجود في الكود الآن (createdAt) |
+| dragon_auctions | id | TEXT PRIMARY KEY | موجود في الكود الآن (auc.id) |
+| dragon_auctions | seller_actor_key | TEXT NOT NULL | موجود في الكود الآن (sellerActorKey) |
+| dragon_auctions | seller_uid | TEXT NOT NULL | موجود في الكود الآن (sellerUid) |
+| dragon_auctions | seller_name | TEXT NOT NULL | موجود في الكود الآن (sellerName) |
+| dragon_auctions | dragon_snapshot_json | JSONB NOT NULL | موجود في الكود الآن (auc.dragon) |
+| dragon_auctions | valuation_json | JSONB NOT NULL | موجود في الكود الآن (auc.valuation) |
+| dragon_auctions | start_corn_price | INTEGER NOT NULL | موجود في الكود الآن (startCornPrice) |
+| dragon_auctions | current_corn_price | INTEGER NOT NULL | موجود في الكود الآن (currentCornPrice) |
+| dragon_auctions | buy_now_stars | INTEGER | موجود في الكود الآن (buyNowStars) |
+| dragon_auctions | highest_bidder_uid | TEXT | موجود في الكود الآن (highestBidderUid) |
+| dragon_auctions | highest_bidder_name | TEXT | موجود في الكود الآن (highestBidderName) |
+| dragon_auctions | highest_bid_paid_corn | INTEGER NOT NULL | جديد في الخادم (المبلغ الفعلي المدفوع للاسترداد) |
+| dragon_auctions | bid_count | INTEGER NOT NULL | موجود في الكود الآن (bidCount) |
+| dragon_auctions | last_price_direction | TEXT NOT NULL | موجود في الكود الآن (UP / DOWN / FLAT) |
+| dragon_auctions | cycle_ends_at_ms | BIGINT NOT NULL | موجود في الكود الآن (cycleEndsAtMs) |
+| dragon_auctions | ends_at_ms | BIGINT NOT NULL | موجود في الكود الآن (endsAtMs) |
+| dragon_auctions | status | TEXT NOT NULL | موجود في الكود الآن (ACTIVE / SOLD / CANCELLED) |
+| dragon_auctions | settlement_type | TEXT | موجود في الكود الآن (AUCTION_WIN / BUY_NOW / CANCELLED / EXPIRED) |
+| dragon_auctions | buyer_claimed | BOOLEAN NOT NULL | موجود في الكود الآن (buyerClaimed) |
+| dragon_auctions | seller_claimed | BOOLEAN NOT NULL | موجود في الكود الآن (sellerClaimed) |
+| dragon_auctions | created_at_ms | BIGINT NOT NULL | موجود في الكود الآن (createdAtMs) |
+| competitions | cycle_id | TEXT PRIMARY KEY | موجود في الكود الآن (comp.cycleId) |
+| competitions | cycle_number | INTEGER NOT NULL | موجود في الكود الآن (comp.cycleNumber) |
+| competitions | started_at | BIGINT NOT NULL | موجود في الكود الآن (comp.startedAt) |
+| competitions | ends_at | BIGINT NOT NULL | موجود في الكود الآن (comp.endsAt) |
+| competitions | active_event_index | INTEGER NOT NULL | موجود في الكود الآن (comp.activeEventIndex) |
+| competitions | event_ends_at | BIGINT NOT NULL | موجود في الكود الآن (comp.eventEndsAt) |
+| competition_scores | cycle_id | TEXT NOT NULL | موجود في الكود الآن (comp.cycleId) |
+| competition_scores | player_public_id | TEXT NOT NULL | موجود في الكود الآن (scoresByPublicId key) |
+| competition_scores | display_name | TEXT NOT NULL | موجود في الكود الآن (displayName) |
+| competition_scores | score | INTEGER NOT NULL | موجود في الكود الآن (score) |
+| competition_scores | power_rating | INTEGER NOT NULL | موجود في الكود الآن (powerRating) |
+| competition_scores | updated_at | BIGINT NOT NULL | موجود في الكود الآن (updatedAt) |
+
+================================================================
+الخطوة 4: شرح آلية الحفظ والجدولة والعرض الحالية
+================================================================
+
+1) أين تُحفظ البيانات فعلاً الآن؟
+- في المتصفح (التخزين الأساسي للعبة): كل حالة اللاعب (GameState) تُحفظ محلياً في localStorage عبر src/engine/storage.ts.
+- في الخادم: ملف JSON واحد في المسار .data/game_db.json تديره دوال readDb() و writeDb() في server/db.ts، ويحفظ فقط ملخصاً جزئياً للاعبين (بحد أقصى 40 تنيناً بحقول مختصرة)، الأسراب العامة، المزادات، ودورة المسابقة الحالية.
+- قاعدة بيانات Firebase/Firestore (src/services/firebaseService.ts و firebase-applet-config.json): ملفاتها موجودة لكنها معطلة تماماً وغير مستوردة في أي ملف.
+- عدم الاستعادة الكاملة من الخادم: طلب PLAYER_SYNC يرفع الأرصدة والملخص للخادم فقط، ولا يعيد تنزيل حالة اللاعب (corn, stars, ducks, grid, eggQueue, battlePass, customizedVault) إلى المتصفح عند مسح الذاكرة أو فتح الحساب من جهاز آخر.
+
+2) كيف يظهر اسم اللاعب في قوائم المسابقات؟
+- نقطة /api/telegram/verify ترجع الاسم في res.user.displayName.
+- العميل في src/hooks/useGameController.ts يقرأ res.user.username و first_name و last_name (وكلها undefined)، فيبقى state.username بقيمته الافتراضية 'DRAGON_TAMER'.
+- بعدها يرسل العميل PLAYER_SYNC بالاسم 'DRAGON_TAMER'، فيقوم الخادم في syncPlayerFromClient بمسح الاسم الحقيقي وتخزين 'DRAGON_TAMER' في التصنيف والمسابقات.
+
+3) كيف يتم عرض المزاد للاعب (الحقول الظاهرة فعلياً في MarketTab.tsx)؟
+تظهر في كل بطاقة مزاد الحقول التالية:
+- ندرة التنين بالعربية (rarity)، مستوى التنين (level)، حجمه (NORMAL/XL/XXL)، ونجوم التخصيص (★customLevel).
+- صورة التنين الثابتة 2D، اسمه (dragon.name)، اسم البائع (sellerName)، واسم أعلى مزايد (highestBidderName).
+- القوة (powerRating)، مستوى المهارة (skillLevel)، مستوى التدريب (trainingLevel)، والقيمة التقديرية المقترحة (valuation.suggestedStartCorn).
+- السعر الحالي بالطعام (currentCornPrice)، مؤشر تغير السعر (+5% أو -5%)، مؤقت دورة الـ 30 ثانية (cycleEndsAtMs)، ومؤقت الانتهاء الإجمالي (endsAtMs)، وسعر الشراء الفوري بالنجوم (buyNowStars) إن وجد، مع أزرار (زايد، شراء فوري، استلام التنين، تحصيل الأرباح، إلغاء).
+
+4) كيف تعمل الجدولة والمؤقتات حالياً؟
+- لا توجد مهام مجدولة (Cron Jobs أو Background Workers) على الخادم؛ الخادم يعمل بنظام التقييم الكسول عند الطلب (Lazy Check on Request) عند استدعاء listPublicAuctions أو getCurrentCompetition.
+- في المتصفح: يعمل مؤقت setInterval كل 5 ثوانٍ في useGameController.ts لتجديد طاقة البيض وتقدم التزاوج وتحديث الحالة اليومية والعملية المحلية.
+
+================================================================
+الخطوة 5: المخرجات النهائية
+================================================================
+
+1) كود الجداول (SQL CREATE TABLE) المبني على الموجود فعلاً فقط:
+
+CREATE TABLE players (
+  actor_key TEXT PRIMARY KEY,
+  public_id TEXT UNIQUE NOT NULL,
+  telegram_id_hash TEXT UNIQUE,
+  username TEXT NOT NULL DEFAULT 'DRAGON_TAMER',
+  avatar_url TEXT DEFAULT '',
+  is_premium BOOLEAN NOT NULL DEFAULT FALSE,
+  corn DOUBLE PRECISION NOT NULL DEFAULT 0,
+  stars INTEGER NOT NULL DEFAULT 0,
+  duck_gold INTEGER NOT NULL DEFAULT 0,
+  dmd_total DOUBLE PRECISION NOT NULL DEFAULT 0,
+  breeding_eggs INTEGER NOT NULL DEFAULT 0,
+  generator_energy DOUBLE PRECISION NOT NULL DEFAULT 100,
+  last_energy_tick BIGINT NOT NULL,
+  unlocked_slots INTEGER NOT NULL DEFAULT 3,
+  active_duck_index INTEGER NOT NULL DEFAULT 0,
+  league_points INTEGER NOT NULL DEFAULT 0,
+  league_wins INTEGER NOT NULL DEFAULT 0,
+  league_races_won INTEGER NOT NULL DEFAULT 0,
+  total_feeds INTEGER NOT NULL DEFAULT 0,
+  daily_activity_points INTEGER NOT NULL DEFAULT 0,
+  tournament_score INTEGER NOT NULL DEFAULT 0,
+  tournament_cycle_id TEXT NOT NULL DEFAULT '',
+  alliance_id TEXT,
+  donations_today INTEGER NOT NULL DEFAULT 0,
+  boss_attacks_today INTEGER NOT NULL DEFAULT 0,
+  last_daily_reset_date TEXT NOT NULL DEFAULT '',
+  stats_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  wallet_and_treasury_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  last_active_at BIGINT NOT NULL
+);
+
+CREATE TABLE player_dragons (
+  id TEXT PRIMARY KEY,
+  owner_actor_key TEXT NOT NULL REFERENCES players(actor_key) ON DELETE CASCADE,
+  location TEXT NOT NULL CHECK (location IN ('ACTIVE_SLOT', 'VAULT')),
+  slot_index INTEGER,
+  name TEXT NOT NULL,
+  skin TEXT NOT NULL,
+  rarity TEXT NOT NULL CHECK (rarity IN ('COMMON', 'UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY')),
+  size_tier TEXT NOT NULL DEFAULT 'NORMAL' CHECK (size_tier IN ('NORMAL', 'XL', 'XXL')),
+  level INTEGER NOT NULL DEFAULT 1,
+  custom_level INTEGER NOT NULL DEFAULT 0,
+  skill_level INTEGER NOT NULL DEFAULT 1,
+  training_level INTEGER NOT NULL DEFAULT 0,
+  gear TEXT NOT NULL DEFAULT 'none',
+  aura TEXT DEFAULT 'none',
+  feeds_progress INTEGER NOT NULL DEFAULT 0,
+  feeds_required INTEGER NOT NULL DEFAULT 100,
+  feed_clicks_since_reset INTEGER NOT NULL DEFAULT 0,
+  cost_reset_ends_at BIGINT NOT NULL DEFAULT 0,
+  level_feeds_completed INTEGER NOT NULL DEFAULT 0,
+  breeding_ends_at BIGINT,
+  breeding_next_level INTEGER,
+  last_breeding_egg_at BIGINT,
+  power_rating INTEGER NOT NULL DEFAULT 0,
+  unlocked_at BIGINT
+);
+CREATE INDEX idx_player_dragons_owner ON player_dragons(owner_actor_key, location);
+
+CREATE TABLE player_grid_cells (
+  owner_actor_key TEXT NOT NULL REFERENCES players(actor_key) ON DELETE CASCADE,
+  cell_index INTEGER NOT NULL CHECK (cell_index BETWEEN 0 AND 29),
+  item TEXT,
+  locked BOOLEAN NOT NULL DEFAULT FALSE,
+  chest_ready_at BIGINT,
+  PRIMARY KEY (owner_actor_key, cell_index)
+);
+
+CREATE TABLE player_egg_queue (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner_actor_key TEXT NOT NULL REFERENCES players(actor_key) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  item TEXT NOT NULL
+);
+CREATE INDEX idx_player_egg_queue_owner ON player_egg_queue(owner_actor_key, position);
+
+CREATE TABLE player_god_orders_and_cards (
+  owner_actor_key TEXT PRIMARY KEY REFERENCES players(actor_key) ON DELETE CASCADE,
+  gods_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  god_orders_json JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+CREATE TABLE player_tasks_and_claims (
+  owner_actor_key TEXT PRIMARY KEY REFERENCES players(actor_key) ON DELETE CASCADE,
+  tasks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  flip_coins_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  claimed_ids_json JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE player_escrow_bids (
+  auction_id TEXT NOT NULL,
+  bidder_actor_key TEXT NOT NULL REFERENCES players(actor_key) ON DELETE CASCADE,
+  escrowed_corn INTEGER NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (auction_id, bidder_actor_key)
+);
+
+CREATE TABLE alliances (
+  id TEXT PRIMARY KEY,
+  pack_name TEXT NOT NULL,
+  motto TEXT NOT NULL DEFAULT '',
+  emblem_id TEXT NOT NULL,
+  visibility TEXT NOT NULL DEFAULT 'PUBLIC' CHECK (visibility IN ('PUBLIC', 'SECRET')),
+  invite_code TEXT UNIQUE NOT NULL,
+  leader_public_id TEXT NOT NULL,
+  leader_name TEXT NOT NULL,
+  join_conditions_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  level INTEGER NOT NULL DEFAULT 1,
+  xp INTEGER NOT NULL DEFAULT 0,
+  power INTEGER NOT NULL DEFAULT 0,
+  treasury_corn INTEGER NOT NULL DEFAULT 0,
+  vault_gold INTEGER NOT NULL DEFAULT 0,
+  tech_points_pool INTEGER NOT NULL DEFAULT 0,
+  boss_level INTEGER NOT NULL DEFAULT 1,
+  boss_hp INTEGER NOT NULL DEFAULT 2400,
+  boss_max_hp INTEGER NOT NULL DEFAULT 2400,
+  swarm_dragon_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  tech_and_talents_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  war_and_coop_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE alliance_members (
+  alliance_id TEXT NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+  player_public_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('LEADER', 'OFFICER', 'MEMBER')),
+  alliance_coins INTEGER NOT NULL DEFAULT 0,
+  activity_points INTEGER NOT NULL DEFAULT 0,
+  contribution_total INTEGER NOT NULL DEFAULT 0,
+  joined_at BIGINT NOT NULL,
+  PRIMARY KEY (alliance_id, player_public_id)
+);
+
+CREATE TABLE alliance_messages (
+  id TEXT PRIMARY KEY,
+  alliance_id TEXT NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+  sender_public_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX idx_alliance_messages_created ON alliance_messages(alliance_id, created_at DESC);
+
+CREATE TABLE alliance_logs (
+  id TEXT PRIMARY KEY,
+  alliance_id TEXT NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('LOG', 'AUDIT')),
+  text TEXT NOT NULL,
+  actor_name TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX idx_alliance_logs_created ON alliance_logs(alliance_id, created_at DESC);
+
+CREATE TABLE dragon_auctions (
+  id TEXT PRIMARY KEY,
+  seller_actor_key TEXT NOT NULL,
+  seller_uid TEXT NOT NULL,
+  seller_name TEXT NOT NULL,
+  dragon_snapshot_json JSONB NOT NULL,
+  valuation_json JSONB NOT NULL,
+  start_corn_price INTEGER NOT NULL,
+  current_corn_price INTEGER NOT NULL,
+  buy_now_stars INTEGER,
+  highest_bidder_uid TEXT,
+  highest_bidder_name TEXT,
+  highest_bid_paid_corn INTEGER NOT NULL DEFAULT 0,
+  bid_count INTEGER NOT NULL DEFAULT 0,
+  last_price_direction TEXT NOT NULL DEFAULT 'FLAT' CHECK (last_price_direction IN ('UP', 'DOWN', 'FLAT')),
+  cycle_ends_at_ms BIGINT NOT NULL,
+  ends_at_ms BIGINT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'SOLD', 'CANCELLED')),
+  settlement_type TEXT CHECK (settlement_type IN ('AUCTION_WIN', 'BUY_NOW', 'CANCELLED', 'EXPIRED')),
+  buyer_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+  seller_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE INDEX idx_dragon_auctions_status ON dragon_auctions(status, created_at_ms DESC);
+
+CREATE TABLE competitions (
+  cycle_id TEXT PRIMARY KEY,
+  cycle_number INTEGER NOT NULL,
+  started_at BIGINT NOT NULL,
+  ends_at BIGINT NOT NULL,
+  active_event_index INTEGER NOT NULL DEFAULT 0,
+  event_ends_at BIGINT NOT NULL
+);
+
+CREATE TABLE competition_scores (
+  cycle_id TEXT NOT NULL REFERENCES competitions(cycle_id) ON DELETE CASCADE,
+  player_public_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  score INTEGER NOT NULL DEFAULT 0,
+  power_rating INTEGER NOT NULL DEFAULT 0,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (cycle_id, player_public_id)
+);
+CREATE INDEX idx_competition_scores_rank ON competition_scores(cycle_id, score DESC, power_rating DESC);
+
+2) كل ما هو موجود في اللعبة الآن وغير محفوظ في قاعدة بيانات الخادم (.data/game_db.json):
+- customizedVault (خزانة التنانين ★10)، unlockedSlots، و activeDuckIndex.
+- تفاصيل تقدم التنانين: feedsProgress, feedsRequired, feedClicksSinceReset, costResetEndsAt, levelFeedsCompleted, breedingEndsAt, breedingNextLevel, lastBreedingEggAt, slotIndex, powerRating, unlockedAt (مع قص القائمة عند 40 تنيناً فقط).
+- breedingEggs، generatorEnergy، شبكة الدمج الـ 30 (grid)، snackChestReadyAt، و eggQueue.
+- بطاقات وطلبات البيض (gods و godOrders) وتوقيت تحديث الطلبات اليومية.
+- إحصائيات اللاعب الفرعية: medals, hearts, keys, honorLetters, coinsOfChange, autoMergeBoosters, hammerBoosters, snackChestDiscountOpensLeft, dailyAdSuppliesLeft, dailyTimedBonusLeft, dailyBonusChestLeft، والهدايا اليومية والإنجازات والرموز الترويجية وعملات المظهر (flipCoins).
+- بطاقة الموسم (battlePass)، تعزيزات اللعب المؤقتة (activeBuffs)، إحصائيات الدوري (wins, racesWon, lastDailyRewardDate)، والمحفظة المالية (wallet.gram, treasury.reserveUsd, treasury.opsUsd).
+- أنظمة السرب المتقدمة داخل state.pack: swarmDragon، techLevels، techFunding، activeResearch، talents، activeRally، occupiedSites، mapCooldowns، coopProgress، claimedCoopGoals، gifts، rewardPool، lastDividendAt، allianceCoins، activityPoints، contributionTotal، claimedActivityChests، claimedAllianceQuests.
+- محجوزات المزايدة المحلية myActiveBids.
+
+3) الأخطاء الفعلية المكتشفة في الكود الحالي:
+1. خطأ ضياع اسم اللاعب الحقيقي في التصنيف والمسابقات (useGameController.ts و server.ts و server/db.ts): يقرأ العميل حقول username/first_name/last_name غير الموجودة في رد /api/telegram/verify بدلاً من displayName، فيظل الاسم 'DRAGON_TAMER' ويمسح الاسم الحقيقي على الخادم عند PLAYER_SYNC.
+2. قص قائمة التنانين عند 40 وفقدان الحقول في الخادم (server/db.ts — sanitizeDragonList)، مع غياب استعادة حالة اللاعب من الخادم إلى المتصفح.
+3. خطأ تعطل استرجاع المزاد المنتهي وإمكانية الإلغاء المزدوج (server/db.ts و MarketTab.tsx): عدم تحويل المزاد المنتهي فوق الحد الأدنى، وإخفاء زر الاسترجاع عند status === 'CANCELLED'، وعدم فحص sellerClaimed/status في cancelRealAuction.
+4. خطأ حساب استرداد المزايدة عند الشراء الفوري وعدم خصم/إضافة أرصدة المزاد على الخادم (server/db.ts): رد currentCornPrice بعد +5% بدلاً من المبلغ المدفوع، وطمس highestBidderUid، وعدم تعديل أرصدة المشتري/البائع على الخادم مباشرة.
+5. عدم تصفير حدود التبرع والهجوم اليومية على الخادم وازدواج التبرع (server/db.ts و useGameController.ts): عدم تصفير donationsToday و bossAttacksToday يومياً في الخادم، واختلاف فئات التبرع بين العميل والخادم.
+6. عزلة بيانات السرب ومعرّف 'player_self' الثابت (src/engine/allianceActions.ts): عدم مزامنة تنين السرب والتقنيات والمواهب والغزوات، واستخدام 'player_self' بدلاً من publicId.
+7. عدم تطابق عدد فعاليات نهاية الأسبوع وتقييد ترتيب الإطعام (server/db.ts و server/coordinator.ts و src/data/gameData.ts): الخادم يلف على 4 فعاليات بينما LIVE_EVENTS_REGISTRY يحتوي 2 فقط، وترتيب الإطعام في coordinator.ts يأخذ أعلى 30 بالقوة فقط.
+8. وجود خدمة Firebase معطلة بالكامل (src/services/firebaseService.ts) غير مربوطة في أي جزء من التطبيق.

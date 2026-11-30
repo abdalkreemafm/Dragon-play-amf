@@ -34,6 +34,14 @@ export interface DuckSkillMeta {
 export type DuckGearId = 'none' | 'crown' | 'helmet' | 'shades' | 'wings';
 export type DuckAuraId = 'auto' | 'gold' | 'flame' | 'emerald';
 export type DragonSize = 'NORMAL' | 'XL' | 'XXL';
+export type BreedingSpeedupTier = '6H' | '12H' | '24H';
+
+export interface LuckyBreedingEgg {
+  id: string;
+  parentRarity: Rarity;
+  parentName: string;
+  earnedAt: number;
+}
 
 export interface Duck {
   id: string;
@@ -186,7 +194,43 @@ export interface MarketListing {
   soldAt?: number;
 }
 
+export type AuctionMarketKey = 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+export type AuctionMarketMode = 'NORMAL' | 'ACTIVE' | 'MAD';
+export type AllowedAuctionRarity = 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+
+export interface AuctionMarketSnapshot {
+  marketKey: AuctionMarketKey;
+  titleAr: string;
+  marketMode?: AuctionMarketMode;
+  marketModeLabelAr?: string;
+  minCorn: number;
+  minStars: number;
+  currentCornPrice: number;
+  currentStarsPrice: number;
+  tenMinRate: number;
+  tickIntervalMs: number;
+  dailyNoLotRate: number;
+  postPurchaseMinRate: number;
+  postPurchaseMaxRate: number;
+  buyNowCornRate: number;
+  buyNowStarsRate: number;
+  commissionRate: number;
+  isMadMarket: boolean;
+  queueLength: number;
+  activeAuctionId: string | null;
+  pricesFrozen: boolean;
+  lastTickAtMs: number;
+  nextTickAtMs: number;
+  lastDailyAtMs: number;
+  lastSaleAtMs: number;
+  lastPriceChangePct: number;
+  lastPriceDirection: 'UP' | 'DOWN' | 'FLAT';
+  totalPurchases: number;
+  momentumPoints?: number;
+}
+
 export interface DragonAuctionValuationClient {
+  marketKey?: AuctionMarketKey;
   upgradeInvestmentEnergy: number;
   breakdown: {
     levelFeedsEnergy: number;
@@ -201,6 +245,7 @@ export interface DragonAuctionValuationClient {
   minBuyNowStars: number;
   maxBuyNowStars: number;
   suggestedBuyNowStars: number;
+  buyNowCorn?: number;
 }
 
 export interface DragonAuctionRecord {
@@ -222,29 +267,75 @@ export interface DragonAuctionRecord {
     powerRating?: number;
   };
   rarity: Rarity;
+  marketKey?: AuctionMarketKey;
+  marketMode?: AuctionMarketMode;
+  queueSeq?: number;
+  queuePosition?: number;
+  commissionRate?: number;
   valuation?: DragonAuctionValuationClient;
   startCornPrice: number;
   currentCornPrice: number;
+  startStarsPrice?: number;
+  currentStarsPrice: number;
+  buyNowCorn?: number;
   buyNowStars: number;
   highestBidderUid: string;
   highestBidderName: string;
+  highestBidPaidCorn?: number;
+  highestBidPaidStars?: number;
+  lastBidCurrency?: 'CORN' | 'STARS';
   bidCount: number;
-  status: 'ACTIVE' | 'SOLD' | 'CANCELLED' | 'CLAIMED';
+  status: 'ACTIVE' | 'QUEUED' | 'SOLD' | 'CANCELLED' | 'CLAIMED';
   winnerUid: string;
-  settlementType: 'NONE' | 'BID' | 'BUY_NOW' | 'EXPIRED';
+  settlementType: 'NONE' | 'BID' | 'BUY_NOW' | 'BUY_NOW_CORN' | 'EXPIRED';
   sellerClaimed: boolean;
   buyerClaimed: boolean;
   endsAtMs: number;
   createdAtMs?: number;
   cycleEndsAtMs?: number;
-  auctionPhase?: 'DESCENDING' | 'BIDDING' | 'SOLD' | 'CANCELLED';
-  lastPriceDirection?: 'DOWN' | 'UP' | 'NONE';
+  auctionPhase?: 'QUEUED' | 'ACTIVE_QUEUE' | 'DESCENDING' | 'BIDDING' | 'SOLD' | 'CANCELLED';
+  lastPriceDirection?: 'DOWN' | 'UP' | 'FLAT' | 'NONE';
+  watcherCount?: number;
 }
 
 export interface ActiveEscrowBid {
   auctionId: string;
   amount: number;
+  currency?: 'CORN' | 'STARS';
   placedAt: number;
+}
+
+export type AuctionVisualAlertKind =
+  | 'OUTBID'
+  | 'WON'
+  | 'SOLD'
+  | 'ENDED_LOST'
+  | 'EXPIRED_RETURN';
+
+export interface AuctionVisualAlert {
+  id: string;
+  kind: AuctionVisualAlertKind;
+  auctionId: string;
+  dragonName: string;
+  rarity: Rarity;
+  skin: DuckSkinId;
+  message: string;
+  subMessage?: string;
+  createdAt: number;
+}
+
+export type AuctionSettlementPromptKind =
+  | 'BUYER_RECEIVE_DRAGON'
+  | 'SELLER_RECEIVE_PROCEEDS'
+  | 'SELLER_RECLAIM_EXPIRED';
+
+export interface AuctionSettlementPrompt {
+  id: string;
+  kind: AuctionSettlementPromptKind;
+  auction: DragonAuctionRecord;
+  netCorn: number;
+  netStars: number;
+  taxBurned: number;
 }
 
 export interface PlayerLeaderboardEntry {
@@ -651,6 +742,9 @@ export interface GameStats {
   dailyPassClaimedToday: boolean;
   autoMergeBoosters: number;
   hammerBoosters: number;
+  breedSpeedup6h?: number;
+  breedSpeedup12h?: number;
+  breedSpeedup24h?: number;
   snackChestReadyAt?: number;
   snackChestDiscountOpensLeft?: number;
   extraChestReadyAt?: number;
@@ -669,6 +763,9 @@ export interface RewardBundle {
   battlePassXp?: number;
   autoMergeBoosters?: number;
   hammerBoosters?: number;
+  breedSpeedup6h?: number;
+  breedSpeedup12h?: number;
+  breedSpeedup24h?: number;
   eggs?: EggItemType[];
   tournamentScore?: number;
 }
@@ -796,6 +893,16 @@ export interface RivalProfile {
   medalReward: number;
 }
 
+export type LocalNotificationCategory = 'auctions' | 'feeding' | 'events' | 'tasks';
+
+export interface LocalNotificationPrefs {
+  enabled: boolean;
+  auctions: boolean;
+  feeding: boolean;
+  events: boolean;
+  tasks: boolean;
+}
+
 export interface GameState {
   schemaVersion?: number;
   username: string;
@@ -803,7 +910,8 @@ export interface GameState {
   stars: number; // Progression & Star Customization currency (النجوم)
   duckGold: number; // Dragon Relics / Gold (ذهب التنانين)
   dmdTotal: number; // Wallet DMD credited from ★1-10 customization, awaiting official exchange event
-  breedingEggs?: number; // Eggs generated every 15m during 24h breeding gates, used to upgrade XL & XXL dragons
+  breedingEggs?: number; // Legacy counter preserved for existing XL upgrades
+  luckyBreedingEggs?: LuckyBreedingEgg[]; // Lucky eggs awarded on completing 24h breeding
   ducks: Duck[];
   customizedVault?: Duck[]; // Dragons that reached ★10 customization & await official DMD token swap
   activeDuckIndex: number;
@@ -828,6 +936,8 @@ export interface GameState {
   unlockedSkins: DuckSkinId[];
   marketListings: MarketListing[];
   activeEscrowBids?: ActiveEscrowBid[];
+  followedAuctionIds?: string[];
+  notificationPrefs?: LocalNotificationPrefs;
   pack: PackState;
   wallet: WalletState;
   tournament: TournamentState;

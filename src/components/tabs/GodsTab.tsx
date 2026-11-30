@@ -1008,6 +1008,7 @@ export const GodsTab: React.FC<GodsTabProps> = ({
 
       <AllianceModals
         state={state}
+        currentUid={currentUid}
         selfRealRole={selfRealRole}
         activeRally={activeRally}
         activeRallyEffectivePower={activeRallyEffectivePower}

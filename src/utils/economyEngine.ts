@@ -10,6 +10,12 @@ import {
   AllianceRallyDragon,
   AllianceRewardPool,
   AllianceTechId,
+  AllowedAuctionRarity,
+  AuctionMarketKey,
+  AuctionMarketMode,
+  AuctionMarketSnapshot,
+  BreedingSpeedupTier,
+  DragonAuctionRecord,
   DragonSize,
   Duck,
   DuckAuraId,
@@ -73,10 +79,166 @@ export const ECONOMY_LIMITS = {
   FEED_RESET_DURATION_MS: 8 * 3600 * 1000,
   BREEDING_DURATION_MS: 24 * 3600 * 1000,
   BREEDING_EGG_INTERVAL_MS: 15 * 60 * 1000,
-  AUCTION_LISTING_FEE_RATE: 0.05,
-  AUCTION_SALE_TAX_RATE: 0.08,
+  AUCTION_LISTING_FEE_RATE: 0,
+  AUCTION_SALE_TAX_RATE: 0.2,
   ENERGY_HARD_CAP_MULT: 2.5,
 } as const;
+
+export const AUCTION_FORBIDDEN_RARITY_MESSAGE = 'هذه الندرة لا يمكن بيعها';
+
+export const CORN_PER_STAR = 500;
+
+export function cornToStars(corn: number): number {
+  return Math.max(1, Math.round(Math.max(0, corn) / CORN_PER_STAR));
+}
+
+export function starsToCorn(stars: number): number {
+  return Math.max(0, Math.round(Math.max(0, stars) * CORN_PER_STAR));
+}
+
+export interface AuctionMarketModeSpecClient {
+  mode: AuctionMarketMode;
+  labelAr: string;
+  tickIntervalMs: number;
+  minCornFloor: number;
+  minStarsFloor: number;
+}
+
+export const AUCTION_MARKET_MODE_SPECS: Record<AuctionMarketMode, AuctionMarketModeSpecClient> = {
+  NORMAL: {
+    mode: 'NORMAL',
+    labelAr: 'سوق عادي',
+    tickIntervalMs: 10 * 60 * 1000,
+    minCornFloor: 30000,
+    minStarsFloor: 60,
+  },
+  ACTIVE: {
+    mode: 'ACTIVE',
+    labelAr: 'سوق نشط',
+    tickIntervalMs: 5 * 60 * 1000,
+    minCornFloor: 30000,
+    minStarsFloor: 60,
+  },
+  MAD: {
+    mode: 'MAD',
+    labelAr: 'سوق مجنون',
+    tickIntervalMs: 60 * 1000,
+    minCornFloor: 50000,
+    minStarsFloor: 100,
+  },
+};
+
+export interface AuctionMarketSpecClient {
+  marketKey: AuctionMarketKey;
+  titleAr: string;
+  minCorn: number;
+  minStars: number;
+  tenMinRate: number;
+  tickIntervalMs: number;
+  dailyNoLotRate: number;
+  postPurchaseMinRate: number;
+  postPurchaseMaxRate: number;
+  buyNowCornRate: number;
+  buyNowStarsRate: number;
+  commissionRate: number;
+  isMadMarket: boolean;
+}
+
+export const AUCTION_MARKET_SPECS: Record<AuctionMarketKey, AuctionMarketSpecClient> = {
+  UNCOMMON: {
+    marketKey: 'UNCOMMON',
+    titleAr: 'سوق النادر',
+    minCorn: 30000,
+    minStars: 60,
+    tenMinRate: 0.025,
+    tickIntervalMs: 10 * 60 * 1000,
+    dailyNoLotRate: 0,
+    postPurchaseMinRate: 0.04,
+    postPurchaseMaxRate: 0.25,
+    buyNowCornRate: 0.04,
+    buyNowStarsRate: 0.04,
+    commissionRate: 0.2,
+    isMadMarket: false,
+  },
+  RARE: {
+    marketKey: 'RARE',
+    titleAr: 'سوق الملحمي',
+    minCorn: 200000,
+    minStars: 400,
+    tenMinRate: 0.04,
+    tickIntervalMs: 10 * 60 * 1000,
+    dailyNoLotRate: 0,
+    postPurchaseMinRate: 0.04,
+    postPurchaseMaxRate: 0.25,
+    buyNowCornRate: 0.04,
+    buyNowStarsRate: 0.04,
+    commissionRate: 0.2,
+    isMadMarket: false,
+  },
+  EPIC: {
+    marketKey: 'EPIC',
+    titleAr: 'سوق الأسطوري',
+    minCorn: 1000000,
+    minStars: 2000,
+    tenMinRate: 0.03,
+    tickIntervalMs: 10 * 60 * 1000,
+    dailyNoLotRate: 0,
+    postPurchaseMinRate: 0.04,
+    postPurchaseMaxRate: 0.25,
+    buyNowCornRate: 0.04,
+    buyNowStarsRate: 0.04,
+    commissionRate: 0.2,
+    isMadMarket: false,
+  },
+  LEGENDARY: {
+    marketKey: 'LEGENDARY',
+    titleAr: 'سوق الخرافي',
+    minCorn: 15000000,
+    minStars: 30000,
+    tenMinRate: 0.03,
+    tickIntervalMs: 10 * 60 * 1000,
+    dailyNoLotRate: 0,
+    postPurchaseMinRate: 0.04,
+    postPurchaseMaxRate: 0.25,
+    buyNowCornRate: 0.04,
+    buyNowStarsRate: 0.04,
+    commissionRate: 0.2,
+    isMadMarket: false,
+  },
+};
+
+export const ALLOWED_AUCTION_MARKET_KEYS: AuctionMarketKey[] = [
+  'UNCOMMON',
+  'RARE',
+  'EPIC',
+  'LEGENDARY',
+];
+
+export function isAllowedAuctionRarity(rarity: unknown): rarity is AllowedAuctionRarity {
+  return rarity === 'UNCOMMON' || rarity === 'RARE' || rarity === 'EPIC' || rarity === 'LEGENDARY';
+}
+
+export function resolveAuctionMarketKey(rarity: Rarity): AuctionMarketKey {
+  if (isAllowedAuctionRarity(rarity)) return rarity;
+  return 'UNCOMMON';
+}
+
+export interface AutoDragonAuctionQuote {
+  allowed: boolean;
+  reason?: string;
+  marketKey: AuctionMarketKey;
+  marketTitleAr: string;
+  marketMode: AuctionMarketMode;
+  marketModeLabelAr: string;
+  startCornPrice: number;
+  startStarsPrice: number;
+  buyNowCorn: number;
+  buyNowStars: number;
+  netCornProceeds: number;
+  commissionCorn: number;
+  queuePosition: number;
+  pricesFrozen: boolean;
+}
 
 export const STAR_EVOLUTION_TIERS: StarEvolutionTierMeta[] = [
   {
@@ -292,6 +454,43 @@ export function calculateDragonFeedCost(
   return calculateScheduledFeedCost(level, clicksSinceReset, rarity, size);
 }
 
+export const BREEDING_SPEEDUP_MS: Record<BreedingSpeedupTier, number> = {
+  '6H': 6 * 3600 * 1000,
+  '12H': 12 * 3600 * 1000,
+  '24H': 24 * 3600 * 1000,
+};
+
+const BREEDING_FEE_BY_LEVEL: Record<number, number> = {
+  1: 150,
+  2: 400,
+  3: 900,
+  4: 1800,
+};
+
+const BREEDING_RARITY_MULT: Record<Rarity, number> = {
+  COMMON: 1,
+  UNCOMMON: 2.5,
+  RARE: 6,
+  EPIC: 15,
+  LEGENDARY: 35,
+};
+
+/**
+ * Escalating dragon breeding fee by current level (1..4 -> 2..5) & rarity
+ */
+export function getDragonBreedingCost(
+  level: number,
+  rarity: Rarity = 'COMMON',
+  size: DragonSize = 'NORMAL'
+): number {
+  const lv = Math.floor(level || 1);
+  if (lv < 1 || lv >= 5) return 0;
+  const base = BREEDING_FEE_BY_LEVEL[lv] ?? 150;
+  const rMult = BREEDING_RARITY_MULT[rarity] ?? 1;
+  const sMult = size === 'XXL' ? 2.2 : size === 'XL' ? 1.5 : 1;
+  return Math.max(100, Math.round(base * rMult * sMult));
+}
+
 /**
  * Breeding Eggs cost to instantly upgrade an XL or XXL dragon by +1 level (LVL 1..4 -> +1)
  */
@@ -391,6 +590,9 @@ export function grantRewardBundle(
       coinsOfChange: state.stats.coinsOfChange + (bundle.coinsOfChange ?? 0),
       autoMergeBoosters: state.stats.autoMergeBoosters + (bundle.autoMergeBoosters ?? 0),
       hammerBoosters: state.stats.hammerBoosters + (bundle.hammerBoosters ?? 0),
+      breedSpeedup6h: (state.stats.breedSpeedup6h ?? 0) + (bundle.breedSpeedup6h ?? 0),
+      breedSpeedup12h: (state.stats.breedSpeedup12h ?? 0) + (bundle.breedSpeedup12h ?? 0),
+      breedSpeedup24h: (state.stats.breedSpeedup24h ?? 0) + (bundle.breedSpeedup24h ?? 0),
     },
     treasury: {
       ...state.treasury,
@@ -600,10 +802,14 @@ export function applySoftCapDamping(
   };
 }
 
-export function calculateDragonUpgradeInvestmentAndPrice(dragon: Pick<
-  Duck,
-  'rarity' | 'level' | 'customLevel' | 'skillLevel' | 'trainingLevel' | 'sizeTier' | 'xl' | 'gear'
->): {
+export function calculateDragonUpgradeInvestmentAndPrice(
+  dragon: Pick<
+    Duck,
+    'rarity' | 'level' | 'customLevel' | 'skillLevel' | 'trainingLevel' | 'sizeTier' | 'xl' | 'gear'
+  >,
+  _unusedMarket?: unknown
+): {
+  marketKey: AuctionMarketKey;
   upgradeInvestmentEnergy: number;
   breakdown: {
     levelFeedsEnergy: number;
@@ -618,6 +824,7 @@ export function calculateDragonUpgradeInvestmentAndPrice(dragon: Pick<
   minStars: number;
   maxStars: number;
   suggestedStars: number;
+  buyNowCorn: number;
 } {
   const rarityFeedBase: Record<Rarity, number> = {
     COMMON: 12,
@@ -626,22 +833,11 @@ export function calculateDragonUpgradeInvestmentAndPrice(dragon: Pick<
     EPIC: 85,
     LEGENDARY: 170,
   };
-  const rarityListFloor: Record<Rarity, number> = {
-    COMMON: 320,
-    UNCOMMON: 850,
-    RARE: 2100,
-    EPIC: 5200,
-    LEGENDARY: 12500,
-  };
-  const rarityStarFloor: Record<Rarity, number> = {
-    COMMON: 5,
-    UNCOMMON: 10,
-    RARE: 20,
-    EPIC: 40,
-    LEGENDARY: 80,
-  };
 
-  const rarity = dragon.rarity in rarityFeedBase ? dragon.rarity : 'COMMON';
+  const rarity = dragon.rarity in rarityFeedBase ? dragon.rarity : 'UNCOMMON';
+  const marketKey = resolveAuctionMarketKey(rarity);
+  const spec = AUCTION_MARKET_SPECS[marketKey];
+
   const level = Math.max(1, Math.min(5, Math.round(dragon.level || 1)));
   const customLevel = Math.max(0, Math.min(10, Math.round(dragon.customLevel || 0)));
   const skillLevel = Math.max(1, Math.min(10, Math.round(dragon.skillLevel || 1)));
@@ -662,13 +858,13 @@ export function calculateDragonUpgradeInvestmentAndPrice(dragon: Pick<
   for (let c = 0; c < customLevel; c += 1) {
     totalCustomStars += 10 * (c + 1);
   }
-  const customStarsEquivalent = Math.round(totalCustomStars * 95);
+  const customStarsEquivalent = Math.round(totalCustomStars * CORN_PER_STAR);
 
   let skillStars = 0;
   for (let s = 1; s < skillLevel; s += 1) {
     skillStars += 4 + s * 3;
   }
-  const skillsEquivalent = Math.round(skillStars * 95);
+  const skillsEquivalent = Math.round(skillStars * CORN_PER_STAR);
 
   let trainingEnergy = 0;
   const cappedTrain = Math.min(trainingLevel, 80);
@@ -678,30 +874,25 @@ export function calculateDragonUpgradeInvestmentAndPrice(dragon: Pick<
 
   const gearBonus = dragon.gear && dragon.gear !== 'none' ? 650 : 0;
   const rawTotalBeforeSize =
-    rarityListFloor[rarity] + levelFeedsEnergy + customStarsEquivalent + skillsEquivalent + trainingEnergy;
+    spec.minCorn + levelFeedsEnergy + customStarsEquivalent + skillsEquivalent + trainingEnergy;
   const sizeAndGearBonus = Math.round(rawTotalBeforeSize * (sizeMult - 1) + gearBonus);
 
   const upgradeInvestmentEnergy = Math.max(
-    rarityListFloor[rarity],
+    spec.minCorn,
     Math.round(rawTotalBeforeSize + sizeAndGearBonus)
   );
 
-  const minStart = Math.max(rarityListFloor[rarity], Math.round(upgradeInvestmentEnergy * 0.72));
-  const suggestedStart = Math.max(minStart + 50, Math.round(upgradeInvestmentEnergy * 1.15));
-  const maxStart = Math.max(suggestedStart + 200, Math.round(upgradeInvestmentEnergy * 2.4));
+  const minStart = spec.minCorn;
+  const suggestedStart = Math.max(minStart, upgradeInvestmentEnergy);
+  const maxStart = Math.max(minStart * 5, Math.round(suggestedStart * 3));
 
-  const starFloor = rarityStarFloor[rarity];
-  const minStars = Math.max(
-    starFloor,
-    Math.round(
-      (starFloor + totalCustomStars * 0.35 + level * 4 + skillLevel * 2) *
-        (sizeTier === 'XXL' ? 1.5 : sizeTier === 'XL' ? 1.25 : 1)
-    )
-  );
-  const suggestedStars = Math.round(minStars * 1.45);
-  const maxStars = Math.max(suggestedStars + 15, Math.round(minStars * 2.8));
+  const minStars = spec.minStars;
+  const suggestedStars = Math.max(minStars, cornToStars(suggestedStart));
+  const maxStars = Math.max(minStars * 5, cornToStars(maxStart));
+  const buyNowCorn = Math.round(suggestedStart * (1 + spec.buyNowCornRate));
 
   return {
+    marketKey,
     upgradeInvestmentEnergy,
     breakdown: {
       levelFeedsEnergy,
@@ -716,6 +907,7 @@ export function calculateDragonUpgradeInvestmentAndPrice(dragon: Pick<
     minStars,
     maxStars,
     suggestedStars,
+    buyNowCorn,
   };
 }
 
@@ -724,15 +916,17 @@ export function getAuctionPriceBand(
   level: number,
   sizeTier: DragonSize
 ): { minStart: number; maxStart: number; suggestedStart: number; minStars: number; maxStars: number; suggestedStars: number } {
-  const val = calculateDragonUpgradeInvestmentAndPrice({
-    rarity,
-    level,
-    customLevel: 0,
-    skillLevel: 1,
-    trainingLevel: 0,
-    sizeTier,
-    gear: 'none',
-  });
+  const val = calculateDragonUpgradeInvestmentAndPrice(
+    {
+      rarity,
+      level,
+      customLevel: 0,
+      skillLevel: 1,
+      trainingLevel: 0,
+      sizeTier,
+      gear: 'none',
+    }
+  );
   return {
     minStart: val.minStart,
     maxStart: val.maxStart,
@@ -743,15 +937,191 @@ export function getAuctionPriceBand(
   };
 }
 
-export function calculateAuctionListingFee(startPriceCorn: number): number {
-  return Math.max(25, Math.round(startPriceCorn * ECONOMY_LIMITS.AUCTION_LISTING_FEE_RATE));
+export function resolveLiveAuctionMarketSnapshots(
+  serverMarkets: AuctionMarketSnapshot[],
+  liveAuctions: DragonAuctionRecord[],
+  nowMs = Date.now()
+): AuctionMarketSnapshot[] {
+  return ALLOWED_AUCTION_MARKET_KEYS.map((key) => {
+    const spec = AUCTION_MARKET_SPECS[key];
+    const base = serverMarkets.find((m) => m.marketKey === key);
+    const marketLots = liveAuctions.filter(
+      (a) =>
+        isAllowedAuctionRarity(a.rarity) &&
+        resolveAuctionMarketKey(a.rarity) === key &&
+        (a.status === 'ACTIVE' || a.status === 'QUEUED')
+    );
+    const activeLot = marketLots.find((a) => a.status === 'ACTIVE') ?? null;
+    const queueLength = marketLots.length;
+    const pricesFrozen = queueLength > 0;
+    const activeBidCount = activeLot ? Math.max(0, activeLot.bidCount || 0) : 0;
+
+    let currentCornPrice = Math.max(spec.minCorn, Math.round(base?.currentCornPrice ?? spec.minCorn));
+    let momentumPoints = Math.max(0, Math.round(base?.momentumPoints ?? 0));
+    const lastSaleAtMs = base?.lastSaleAtMs ?? 0;
+
+    const msSinceLastSale =
+      lastSaleAtMs > 0 ? Math.max(0, nowMs - lastSaleAtMs) : Number.POSITIVE_INFINITY;
+    if (momentumPoints > 0 && msSinceLastSale > 45 * 60 * 1000 && activeBidCount === 0) {
+      const decaySteps = Math.floor((msSinceLastSale - 30 * 60 * 1000) / (15 * 60 * 1000));
+      if (decaySteps > 0) {
+        momentumPoints = Math.max(0, momentumPoints - decaySteps);
+      }
+    }
+
+    const priceRatio = currentCornPrice / Math.max(1, spec.minCorn);
+    const recentSale = msSinceLastSale <= 45 * 60 * 1000;
+
+    let marketMode: AuctionMarketMode = base?.marketMode ?? (base?.isMadMarket ? 'MAD' : 'NORMAL');
+    if (momentumPoints >= 3 || activeBidCount >= 2 || (priceRatio >= 1.5 && recentSale)) {
+      marketMode = 'MAD';
+    } else if (momentumPoints >= 1 || activeBidCount >= 1 || (priceRatio >= 1.15 && recentSale)) {
+      marketMode = 'ACTIVE';
+    } else if (!base?.marketMode) {
+      marketMode = 'NORMAL';
+    }
+
+    const modeSpec = AUCTION_MARKET_MODE_SPECS[marketMode];
+    if (marketMode === 'MAD') {
+      currentCornPrice = Math.max(currentCornPrice, spec.minCorn, modeSpec.minCornFloor);
+    }
+    const currentStarsPrice = Math.max(spec.minStars, cornToStars(currentCornPrice));
+
+    const effectiveStepRate =
+      marketMode === 'MAD'
+        ? Math.max(spec.tenMinRate, 0.06)
+        : marketMode === 'ACTIVE'
+          ? Math.max(spec.tenMinRate, 0.04)
+          : spec.tenMinRate;
+
+    return {
+      ...spec,
+      ...(base ?? {}),
+      marketKey: key,
+      marketMode,
+      marketModeLabelAr: modeSpec.labelAr,
+      isMadMarket: marketMode === 'MAD',
+      tickIntervalMs: modeSpec.tickIntervalMs,
+      tenMinRate: effectiveStepRate,
+      currentCornPrice,
+      currentStarsPrice,
+      queueLength,
+      activeAuctionId: activeLot?.id ?? null,
+      pricesFrozen,
+      lastTickAtMs: base?.lastTickAtMs ?? nowMs,
+      nextTickAtMs: base?.nextTickAtMs ?? nowMs + modeSpec.tickIntervalMs,
+      lastDailyAtMs: base?.lastDailyAtMs ?? nowMs,
+      lastSaleAtMs,
+      lastPriceChangePct: pricesFrozen ? 0 : (base?.lastPriceChangePct ?? 0),
+      lastPriceDirection: pricesFrozen ? 'FLAT' : (base?.lastPriceDirection ?? 'FLAT'),
+      totalPurchases: base?.totalPurchases ?? 0,
+      momentumPoints,
+    };
+  });
+}
+
+export function normalizeDragonAuctionRecords(
+  rawAuctions: DragonAuctionRecord[],
+  resolvedMarkets: AuctionMarketSnapshot[]
+): DragonAuctionRecord[] {
+  return rawAuctions
+    .filter((a) => Boolean(a && isAllowedAuctionRarity(a.rarity)))
+    .map((a) => {
+      const marketKey = resolveAuctionMarketKey(a.rarity);
+      const market = resolvedMarkets.find((m) => m.marketKey === marketKey);
+      const mode: AuctionMarketMode =
+        a.marketMode === 'NORMAL' || a.marketMode === 'ACTIVE' || a.marketMode === 'MAD'
+          ? a.marketMode
+          : market?.marketMode ?? 'NORMAL';
+      return {
+        ...a,
+        marketKey,
+        marketMode: mode,
+      };
+    });
+}
+
+export function computeAutoDragonAuctionQuote(
+  dragon: Pick<
+    Duck,
+    'rarity' | 'level' | 'customLevel' | 'skillLevel' | 'trainingLevel' | 'sizeTier' | 'xl' | 'gear'
+  > | null,
+  resolvedMarkets: AuctionMarketSnapshot[],
+  liveAuctions: DragonAuctionRecord[]
+): AutoDragonAuctionQuote {
+  if (!dragon || !isAllowedAuctionRarity(dragon.rarity)) {
+    return {
+      allowed: false,
+      reason: AUCTION_FORBIDDEN_RARITY_MESSAGE,
+      marketKey: 'UNCOMMON',
+      marketTitleAr: AUCTION_MARKET_SPECS.UNCOMMON.titleAr,
+      marketMode: 'NORMAL',
+      marketModeLabelAr: AUCTION_MARKET_MODE_SPECS.NORMAL.labelAr,
+      startCornPrice: 0,
+      startStarsPrice: 0,
+      buyNowCorn: 0,
+      buyNowStars: 0,
+      netCornProceeds: 0,
+      commissionCorn: 0,
+      queuePosition: 1,
+      pricesFrozen: false,
+    };
+  }
+
+  const marketKey = resolveAuctionMarketKey(dragon.rarity);
+  const spec = AUCTION_MARKET_SPECS[marketKey];
+  const liveMarket =
+    resolvedMarkets.find((m) => m.marketKey === marketKey) ??
+    resolveLiveAuctionMarketSnapshots(resolvedMarkets, liveAuctions).find((m) => m.marketKey === marketKey)!;
+
+  const marketMode: AuctionMarketMode = liveMarket.marketMode ?? 'NORMAL';
+  const modeSpec = AUCTION_MARKET_MODE_SPECS[marketMode];
+  const valuation = calculateDragonUpgradeInvestmentAndPrice(dragon);
+
+  const effectiveMinCorn =
+    marketMode === 'MAD' ? Math.max(spec.minCorn, modeSpec.minCornFloor) : spec.minCorn;
+  const effectiveMinStars = Math.max(spec.minStars, cornToStars(effectiveMinCorn));
+
+  const upgradePremiumCorn = Math.max(0, valuation.upgradeInvestmentEnergy - spec.minCorn);
+
+  const startCornPrice = Math.min(
+    500_000_000,
+    Math.max(effectiveMinCorn, liveMarket.currentCornPrice) + upgradePremiumCorn
+  );
+  const startStarsPrice = Math.min(
+    1_000_000,
+    Math.max(effectiveMinStars, cornToStars(startCornPrice))
+  );
+  const buyNowCorn = Math.round(startCornPrice * (1 + spec.buyNowCornRate));
+  const buyNowStars = Math.max(effectiveMinStars, cornToStars(buyNowCorn));
+  const { net, taxBurned } = calculateAuctionNetProceeds(startCornPrice);
+
+  return {
+    allowed: true,
+    marketKey,
+    marketTitleAr: spec.titleAr,
+    marketMode,
+    marketModeLabelAr: modeSpec.labelAr,
+    startCornPrice,
+    startStarsPrice,
+    buyNowCorn,
+    buyNowStars,
+    netCornProceeds: net,
+    commissionCorn: taxBurned,
+    queuePosition: liveMarket.queueLength + 1,
+    pricesFrozen: liveMarket.pricesFrozen || liveMarket.queueLength > 0,
+  };
+}
+
+export function calculateAuctionListingFee(_startPriceCorn: number): number {
+  return 0;
 }
 
 export function calculateAuctionNetProceeds(grossAmount: number): { net: number; taxBurned: number } {
   const safe = Math.max(0, Math.round(grossAmount));
   const taxBurned = Math.floor(safe * ECONOMY_LIMITS.AUCTION_SALE_TAX_RATE);
   return {
-    net: Math.max(1, safe - taxBurned),
+    net: safe > 0 ? Math.max(1, safe - taxBurned) : 0,
     taxBurned,
   };
 }
@@ -764,18 +1134,17 @@ export function getDailyBurnRatio(treasury: TreasuryState): number {
 }
 
 /**
- * Progressive Barter Energy -> +10 Stars (max 4/day):
- * round(2800 * tierScale)
+ * Official Star <-> Corn Price Equation: 1 ★ = 500 Corn (10 ★ = 5,000 Corn)
  */
-export function getBarterEnergyForStarsCost(playerTier: number): number {
-  return Math.round(2800 * getTierScale(playerTier));
+export function getBarterEnergyForStarsCost(_playerTier = 1): number {
+  return 10 * CORN_PER_STAR;
 }
 
 /**
- * Inverse Stars -> Energy Barter with Spread Safeguard (~28% spread to prevent arbitrage)
+ * Official Stars -> Corn Barter (10 ★ = 5,000 Corn)
  */
-export function getBarterStarsToEnergyPayout(playerTier: number): number {
-  return Math.round(2800 * getTierScale(playerTier) * 0.72);
+export function getBarterStarsToEnergyPayout(_playerTier = 1): number {
+  return 10 * CORN_PER_STAR;
 }
 
 /**
@@ -794,18 +1163,19 @@ export function getInstantSummonStarCost(rarity: 'UNCOMMON' | 'RARE', playerTier
   return Math.round(base * (1 + 0.08 * Math.max(0, playerTier - 1)));
 }
 
-export function getDragonSellCornPrice(dragon: Duck, playerTier: number): number {
-  const rarityVal =
-    dragon.rarity === 'LEGENDARY'
-      ? 680
-      : dragon.rarity === 'EPIC'
-        ? 440
-        : dragon.rarity === 'RARE'
-          ? 290
-          : dragon.rarity === 'UNCOMMON'
-            ? 185
-            : 110;
-  return Math.round((rarityVal * 3 + dragon.level * 140) * (1 + 0.08 * Math.max(0, playerTier - 1)));
+export function getDragonSellCornPrice(
+  dragon: Duck,
+  playerTier: number,
+  resolvedMarkets: AuctionMarketSnapshot[] = [],
+  liveAuctions: DragonAuctionRecord[] = []
+): number {
+  if (isAllowedAuctionRarity(dragon.rarity)) {
+    const quote = computeAutoDragonAuctionQuote(dragon, resolvedMarkets, liveAuctions);
+    if (quote.allowed && quote.startCornPrice > 0) {
+      return Math.max(1, Math.round(quote.startCornPrice * 0.5));
+    }
+  }
+  return Math.round((110 * 3 + dragon.level * 140) * (1 + 0.08 * Math.max(0, playerTier - 1)));
 }
 
 export function getMarketListingScaledCornFloor(rarity: Rarity, playerTier: number): number {
@@ -2556,12 +2926,13 @@ export function evaluateNextStepAdvice(
   );
   if (readyBreedIdx >= 0) {
     const target = state.ducks[readyBreedIdx];
+    const breedFee = getDragonBreedingCost(target.level, target.rarity, resolveDragonSize(target));
     return {
       id: `breed_gate_${target.id}`,
       priority: 'URGENT',
       title: `بوابة التزاوج جاهزة لـ ${target.name}`,
-      reason: `أكمل إطعام المستوى ${target.level}! ابدأ تزاوج 24 ساعة للانتقال إلى LVL ${target.level + 1} وكسب بيضة كل 15د.`,
-      ctaLabel: 'بدء التزاوج (24س)',
+      reason: `أكمل إطعام المستوى ${target.level}! ابدأ تزاوج 24 ساعة (رسوم ${breedFee.toLocaleString()} طعام) للانتقال إلى LVL ${target.level + 1} ونيل بيضة حظ.`,
+      ctaLabel: `بدء التزاوج (${breedFee.toLocaleString()})`,
       action: 'START_BREEDING',
       targetDuckIndex: readyBreedIdx,
     };

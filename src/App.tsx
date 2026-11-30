@@ -23,6 +23,7 @@ import { ArenaTab } from './components/tabs/ArenaTab';
 import { GodsTab } from './components/tabs/GodsTab';
 import { TasksTab } from './components/tabs/TasksTab';
 import { MarketTab } from './components/tabs/MarketTab';
+import { AuctionAlertOverlay } from './components/modals/AuctionAlertOverlay';
 import { GameModals } from './components/modals/GameModals';
 import { RankingsModal } from './components/modals/RankingsModal';
 import { useGameController } from './hooks/useGameController';
@@ -35,6 +36,7 @@ export function App() {
     setActiveTab,
     navigateToTab,
     openDragonAuctionFor,
+    openAuctionMarketView,
     marketPreselect,
     godsInitialSubTab,
     setGodsInitialSubTab,
@@ -45,14 +47,34 @@ export function App() {
     state,
     hasSave,
     toast,
+    auctionVisualAlert,
+    dismissAuctionVisualAlert,
+    pendingAuctionPrompt,
+    dismissAuctionSettlementPrompt,
+    approveAuctionSettlementPrompt,
+    localNotifPermission,
+    handleRequestNotificationPermission,
+    handleUpdateNotificationPrefs,
+    handleToggleFollowAuction,
+    handleSendTestNotification,
     timedBonusReadyIn,
     extraChestReadyIn,
     blitzSecLeft,
     tgVerified,
     effectiveCurrentUid,
     isOnlineAuthed,
+    adChain,
+    adChainLoading,
+    adChainBusyIndex,
+    handleRefreshAdChain,
+    handleWatchAdChainSlot,
+    handleClaimAdChainSlot,
     leaderboardPlayers,
     liveAuctions,
+    auctionMarkets,
+    resolveDragonAuctionQuote,
+    handleShareAuctionTelegram,
+    handleShareMarketTelegram,
     allianceDirectory,
     competitionParticipants,
     competitionMeta,
@@ -62,6 +84,8 @@ export function App() {
     handleSelectDuck,
     handleFeedDuck,
     handleStartBreeding,
+    handleUseBreedingSpeedup,
+    handleHatchLuckyBreedingEgg,
     handleUpgradeXlWithEggs,
     handleUpgradeStarCustomization,
     handleUpgradeDuckSkill,
@@ -258,6 +282,8 @@ export function App() {
             onSelectDuck={handleSelectDuck}
             onFeedDuck={handleFeedDuck}
             onStartBreeding={handleStartBreeding}
+            onUseBreedingSpeedup={handleUseBreedingSpeedup}
+            onHatchLuckyBreedingEgg={handleHatchLuckyBreedingEgg}
             onUpgradeXlWithEggs={handleUpgradeXlWithEggs}
             onTrainDragon={handleTrainDragon}
             onUpgradeStarCustomization={handleUpgradeStarCustomization}
@@ -272,6 +298,8 @@ export function App() {
             timedBonusReadyIn={timedBonusReadyIn}
             onClaimExtraChest={handleClaimExtraChest}
             extraChestReadyIn={extraChestReadyIn}
+            adChainClaimedCount={adChain?.claimedCount ?? 0}
+            onEnableFeedNotifications={handleRequestNotificationPermission}
           />
         )}
 
@@ -375,6 +403,12 @@ export function App() {
             leaderboardPlayers={leaderboardPlayers}
             feedChallenges={feedChallenges}
             currentUid={effectiveCurrentUid}
+            adChain={adChain}
+            adChainLoading={adChainLoading}
+            adChainBusyIndex={adChainBusyIndex}
+            onWatchAdChainSlot={handleWatchAdChainSlot}
+            onClaimAdChainSlot={handleClaimAdChainSlot}
+            onRefreshAdChain={handleRefreshAdChain}
             onSwitchTab={(t) => setActiveTab(t)}
             onBuyTraderDeal={handleBuyTraderDeal}
             onClaimDailyTask={handleClaimDailyTask}
@@ -396,8 +430,12 @@ export function App() {
           <MarketTab
             state={state}
             liveAuctions={liveAuctions}
+            auctionMarkets={auctionMarkets}
             currentUid={effectiveCurrentUid}
             isSignedIn={isOnlineAuthed}
+            resolveDragonAuctionQuote={resolveDragonAuctionQuote}
+            onShareAuctionTelegram={handleShareAuctionTelegram}
+            onShareMarketTelegram={handleShareMarketTelegram}
             onSellOwnDuck={handleSellOwnDragon}
             onListDragonAuction={handleListDragonAuction}
             onBidLiveAuction={handleBidLiveAuction}
@@ -408,7 +446,16 @@ export function App() {
             onBuyMarketGod={(godId) => handleActivateGod(godId, 'stars')}
             onBuyStorePackage={handleBuyStorePackage}
             onWatchRewardedAd={handleWatchRewardedAd}
+            adChain={adChain}
+            adChainLoading={adChainLoading}
+            adChainBusyIndex={adChainBusyIndex}
+            onWatchAdChainSlot={handleWatchAdChainSlot}
+            onClaimAdChainSlot={handleClaimAdChainSlot}
+            onRefreshAdChain={handleRefreshAdChain}
             onBarterTrade={handleBarterTrade}
+            onToggleFollowAuction={handleToggleFollowAuction}
+            localNotifPermission={localNotifPermission}
+            onRequestNotificationPermission={handleRequestNotificationPermission}
             auctionPreselect={marketPreselect}
           />
         )}
@@ -490,6 +537,10 @@ export function App() {
           setScreen('TITLE');
         }}
         isTelegramVerified={tgVerified || Boolean(getTelegramUser())}
+        localNotifPermission={localNotifPermission}
+        onRequestNotificationPermission={handleRequestNotificationPermission}
+        onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+        onSendTestNotification={handleSendTestNotification}
       />
 
       <RankingsModal
@@ -508,6 +559,15 @@ export function App() {
           setGodsInitialSubTab('GODS');
           setActiveTab('GODS');
         }}
+      />
+
+      <AuctionAlertOverlay
+        visualAlert={auctionVisualAlert}
+        settlementPrompt={pendingAuctionPrompt}
+        onDismissAlert={dismissAuctionVisualAlert}
+        onGoToAuctionMarket={openAuctionMarketView}
+        onApprovePrompt={approveAuctionSettlementPrompt}
+        onDismissPrompt={dismissAuctionSettlementPrompt}
       />
     </div>
   );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AllianceEmblemId,
   AllianceJoinConditions,
@@ -6,6 +6,10 @@ import {
   AllianceTechId,
   AllianceVisibility,
   AppScreen,
+  AuctionMarketSnapshot,
+  AuctionSettlementPrompt,
+  AuctionVisualAlert,
+  BreedingSpeedupTier,
   CompetitionParticipantEntry,
   DragonAuctionRecord,
   Duck,
@@ -13,6 +17,8 @@ import {
   DuckGearId,
   DuckSkinId,
   GameState,
+  LocalNotificationPrefs,
+  LuckyBreedingEgg,
   MainTab,
   PlayerLeaderboardEntry,
   RealAllianceDirectoryItem,
@@ -25,34 +31,61 @@ import {
 import { RARITY_STYLE, WEEKEND_EVENTS, getFeedCost } from '../data/gameData';
 import {
   ALLIANCE_DONATION_TIERS,
+  AUCTION_FORBIDDEN_RARITY_MESSAGE,
+  AUCTION_MARKET_MODE_SPECS,
+  AUCTION_MARKET_SPECS,
   AllianceCoopMissionMeta,
   AllianceDonationKind,
   AllianceQuestMeta,
   AllianceShopOffer,
+  AutoDragonAuctionQuote,
+  calculateAuctionNetProceeds,
+  computeAutoDragonAuctionQuote,
+  createInitialAllianceLedger,
+  createInitialAllianceLogs,
+  createInitialAllianceNotifications,
+  createInitialCoopProgress,
+  createInitialRewardPool,
+  createInitialSwarmDragonState,
+  createInitialTechFunding,
+  createInitialTechLevels,
+  normalizeDragonAuctionRecords,
+  resolveAuctionMarketKey,
+  resolveLiveAuctionMarketSnapshots,
   ECONOMY_LIMITS,
   RelicForgeOffer,
-  calculateAuctionListingFee,
-  calculateDragonUpgradeInvestmentAndPrice,
   getFirstUnlockedDragonIndex,
   getLevelRequiredFeeds,
   getPlayerTier,
+  isAllowedAuctionRarity,
   isDragonSlotLocked,
   normalizeDragonSlots,
   resolveDragonSize,
 } from '../utils/economyEngine';
 import {
-  apiDispatchServerAction,
-  apiFetchPublicSnapshot,
-  getVerifiedPublicPlayerId,
-  getVerifiedSessionToken,
-} from '../utils/cryptoVault';
-import {
+  buildTelegramAuctionDeepLink,
+  getTelegramLaunchTarget,
   getTelegramUser,
   initTelegramWebApp,
   setTelegramHapticsEnabled,
+  shareViaTelegram,
+  subscribeTelegramLifecycle,
   triggerTelegramHaptic,
-  verifyTelegramSession,
 } from '../utils/telegram';
+import {
+  cancelScheduledNotification,
+  flushDueScheduledNotifications,
+  getLocalNotificationPermissionState,
+  isAppBackgrounded,
+  LocalNotificationPermissionState,
+  normalizeNotificationPrefs,
+  NotificationTargetTab,
+  registerNotificationServiceWorker,
+  requestLocalNotificationPermission,
+  scheduleLocalNotification,
+  sendLocalNotification,
+  subscribeNotificationNavigation,
+} from '../utils/localNotifications';
 import { soundFX } from '../utils/sound';
 import {
   CentralActionReceipt,
@@ -62,13 +95,56 @@ import {
   evaluateCentralAction,
   evaluateDeadlineTick,
   fillGridFromQueue,
+  getOrCreateLocalPlayerId,
+  loadLocalAlliances,
+  loadLocalAuctionMarkets,
+  loadLocalAuctions,
   loadSavedState,
+  saveLocalAlliances,
+  saveLocalAuctionMarkets,
+  saveLocalAuctions,
   withBurnedEnergy,
   withBurnedStars,
   withEarnedEnergy,
   withEarnedStars,
   writeCompactedSave,
 } from '../engine';
+import {
+  AdChainSnapshot,
+  claimSequentialAdReward,
+  fetchAdChainState,
+  watchSequentialAd,
+} from '../services/adsgramService';
+
+function buildDefaultAuctionMarkets(nowMs = Date.now()): AuctionMarketSnapshot[] {
+  const keys: Array<'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY'> = [
+    'UNCOMMON',
+    'RARE',
+    'EPIC',
+    'LEGENDARY',
+  ];
+  return keys.map((key) => {
+    const spec = AUCTION_MARKET_SPECS[key];
+    return {
+      ...spec,
+      marketMode: 'NORMAL',
+      marketModeLabelAr: AUCTION_MARKET_MODE_SPECS.NORMAL.labelAr,
+      currentCornPrice: spec.minCorn,
+      currentStarsPrice: spec.minStars,
+      queueLength: 0,
+      activeAuctionId: null,
+      pricesFrozen: false,
+      lastTickAtMs: nowMs,
+      nextTickAtMs: nowMs + spec.tickIntervalMs,
+      lastDailyAtMs: nowMs,
+      lastSaleAtMs: 0,
+      lastPriceChangePct: 0,
+      lastPriceDirection: 'FLAT',
+      totalPurchases: 0,
+      momentumPoints: 0,
+    };
+  });
+}
 
 export type ActiveModal = null | 'TOURNAMENT' | 'PASS' | 'WALLET' | 'PAUSE' | 'RANKINGS';
 export type GodsSubTab = 'TREASURES' | 'TASKS' | 'GODS' | 'SHOP';
@@ -122,6 +198,7 @@ export function useGameController() {
   const [marketPreselect, setMarketPreselect] = useState<{
     section: 'STORE' | 'DUCKS' | 'GODS';
     dragonId?: string;
+    openComposer?: boolean;
     nonce: number;
   } | null>(null);
   const [modal, setModal] = useState<ActiveModal>(null);
@@ -134,38 +211,114 @@ export function useGameController() {
   const [blitzEndsAt, setBlitzEndsAt] = useState<number>(0);
   const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
   const [toast, setToast] = useState<string | null>(null);
+  const [auctionVisualAlert, setAuctionVisualAlert] = useState<AuctionVisualAlert | null>(null);
+  const [dismissedAuctionPromptIds, setDismissedAuctionPromptIds] = useState<string[]>([]);
+  const [localNotifPermission, setLocalNotifPermission] = useState<LocalNotificationPermissionState>(
+    () => getLocalNotificationPermissionState()
+  );
 
-  // Telegram + Central Server Snapshot State
-  const [tgVerified, setTgVerified] = useState<boolean>(false);
+  // Pure Local Browser State (no Firebase/Firestore/Auth, localStorage-only)
   const [tgUserInfo] = useState<{ id?: number; username?: string } | null>(() => {
     const u = getTelegramUser();
     return u ? { id: u.id, username: u.username } : null;
   });
-  const [verifiedPublicUid, setVerifiedPublicUid] = useState<string | null>(() =>
-    getVerifiedPublicPlayerId()
+  const tgVerified = Boolean(tgUserInfo);
+  const [verifiedPublicUid] = useState<string>(() => getOrCreateLocalPlayerId());
+  const [liveAuctions, setLiveAuctions] = useState<DragonAuctionRecord[]>(() =>
+    loadLocalAuctions()
   );
-  const [leaderboardPlayers, setLeaderboardPlayers] = useState<PlayerLeaderboardEntry[]>([]);
-  const [liveAuctions, setLiveAuctions] = useState<DragonAuctionRecord[]>([]);
-  const [allianceDirectory, setAllianceDirectory] = useState<RealAllianceDirectoryItem[]>([]);
-  const [competitionParticipants, setCompetitionParticipants] = useState<CompetitionParticipantEntry[]>([]);
-  const [feedChallenges, setFeedChallenges] = useState<PlayerLeaderboardEntry[]>([]);
-  const [competitionMeta, setCompetitionMeta] = useState<{
-    cycleNumber: number;
-    endsAt: number;
-    activeEventIndex: number;
-    eventEndsAt: number;
-  }>(() => ({
-    cycleNumber: initialLoaded.state.tournament.cycleNumber ?? 1,
-    endsAt: initialLoaded.state.tournament.resetAt ?? Date.now() + 86400000,
-    activeEventIndex: initialLoaded.state.weekendEventIndex ?? 0,
-    eventEndsAt: initialLoaded.state.weekendEventEndsAt ?? Date.now() + 43200000,
-  }));
+  const [auctionMarkets, setAuctionMarkets] = useState<AuctionMarketSnapshot[]>(() => {
+    const saved = loadLocalAuctionMarkets();
+    return saved.length > 0 ? saved : buildDefaultAuctionMarkets();
+  });
+  const [allianceDirectory, setAllianceDirectory] = useState<RealAllianceDirectoryItem[]>(() =>
+    loadLocalAlliances()
+  );
 
   const effectiveCurrentUid = verifiedPublicUid;
-  const isOnlineAuthed = tgVerified && Boolean(getVerifiedSessionToken());
+  const isOnlineAuthed = true;
+
+  const [adChain, setAdChain] = useState<AdChainSnapshot | null>(null);
+  const [adChainLoading, setAdChainLoading] = useState<boolean>(false);
+  const [adChainBusyIndex, setAdChainBusyIndex] = useState<number | null>(null);
+
+  const selfPowerTotal = useMemo(
+    () => Math.max(1, Math.round(state.ducks.reduce((acc, d) => acc + (d.powerRating ?? 100), 0))),
+    [state.ducks]
+  );
+
+  const leaderboardPlayers = useMemo<PlayerLeaderboardEntry[]>(() => {
+    const active = state.ducks[state.activeDuckIndex] ?? state.ducks[0];
+    return [
+      {
+        uid: effectiveCurrentUid,
+        username: state.username,
+        avatarUrl: active?.skin ?? 'aqua',
+        powerRating: selfPowerTotal,
+        leaguePoints: state.league.points,
+        dmdTotal: state.dmdTotal,
+        tournamentScore: state.tournament.score,
+        totalFeeds: state.stats.totalFeeds,
+        allianceName: state.pack.joined ? state.pack.packName : '',
+        dragonCount: state.ducks.length,
+        activeDragonName: active?.name ?? 'تنين البداية',
+        activeDragonSkin: active?.skin ?? 'aqua',
+        activeDragonRarity: active?.rarity ?? 'COMMON',
+        activeDragonLevel: active?.level ?? 1,
+      },
+    ];
+  }, [
+    effectiveCurrentUid,
+    selfPowerTotal,
+    state.username,
+    state.ducks,
+    state.activeDuckIndex,
+    state.league.points,
+    state.dmdTotal,
+    state.tournament.score,
+    state.stats.totalFeeds,
+    state.pack.joined,
+    state.pack.packName,
+  ]);
+
+  const competitionParticipants = useMemo<CompetitionParticipantEntry[]>(
+    () => [
+      {
+        publicId: effectiveCurrentUid,
+        name: state.username,
+        score: state.tournament.score,
+        powerRating: selfPowerTotal,
+      },
+    ],
+    [effectiveCurrentUid, state.username, state.tournament.score, selfPowerTotal]
+  );
+
+  const feedChallenges = leaderboardPlayers;
+
+  const competitionMeta = useMemo(
+    () => ({
+      cycleNumber: state.tournament.cycleNumber ?? 1,
+      endsAt: state.tournament.resetAt ?? Date.now() + 86400000,
+      activeEventIndex: state.weekendEventIndex ?? 0,
+      eventEndsAt: state.weekendEventEndsAt ?? Date.now() + 43200000,
+    }),
+    [
+      state.tournament.cycleNumber,
+      state.tournament.resetAt,
+      state.weekendEventIndex,
+      state.weekendEventEndsAt,
+    ]
+  );
 
   const latestStateRef = useRef<GameState>(state);
   latestStateRef.current = state;
+  const auctionMarketsRef = useRef<AuctionMarketSnapshot[]>(auctionMarkets);
+  auctionMarketsRef.current = auctionMarkets;
+  const liveAuctionsRef = useRef<DragonAuctionRecord[]>(liveAuctions);
+  liveAuctionsRef.current = liveAuctions;
+  const prevAuctionsMapRef = useRef<Map<string, DragonAuctionRecord>>(new Map());
+  const notifiedOutbidKeysRef = useRef<Set<string>>(new Set());
+  const notifiedEndedKeysRef = useRef<Set<string>>(new Set());
   const blitzEndsAtRef = useRef<number>(blitzEndsAt);
   blitzEndsAtRef.current = blitzEndsAt;
   const effectiveUidRef = useRef<string | null>(effectiveCurrentUid);
@@ -173,6 +326,30 @@ export function useGameController() {
   const dirtySaveRef = useRef<boolean>(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAllianceDonateAtRef = useRef<number>(0);
+  const prevReadyTaskIdsRef = useRef<Set<string>>(
+    new Set(
+      initialLoaded.state.dailyTasks
+        .filter((t) => !t.claimed && t.progress >= t.target)
+        .map((t) => t.id)
+    )
+  );
+  const prevCostResetMapRef = useRef<Map<string, number>>(
+    new Map(
+      initialLoaded.state.ducks
+        .filter((d) => Boolean(d.costResetEndsAt && d.costResetEndsAt > Date.now()))
+        .map((d) => [d.id, d.costResetEndsAt as number])
+    )
+  );
+  const prevBreedingMapRef = useRef<Map<string, number>>(
+    new Map(
+      initialLoaded.state.ducks
+        .filter((d) => Boolean(d.breedingEndsAt && d.breedingEndsAt > Date.now()))
+        .map((d) => [d.id, d.breedingEndsAt as number])
+    )
+  );
+  const prevEventIndexRef = useRef<number>(
+    initialLoaded.state.weekendEventIndex ?? 0
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -261,14 +438,268 @@ export function useGameController() {
     [commitState, showToast]
   );
 
+  const handleNotificationNavigate = useCallback(
+    (targetTab: NotificationTargetTab) => {
+      setScreen('PLAYING');
+      if (targetTab === 'AUCTIONS') {
+        setActiveTab('MARKET');
+        setMarketPreselect({ section: 'DUCKS', nonce: Date.now() });
+      } else if (targetTab === 'SWARM') {
+        setActiveTab('GODS');
+        setGodsInitialSubTab('GODS');
+      } else if (targetTab === 'DUCKS') {
+        setActiveTab('DUCKS');
+      } else if (targetTab === 'TASKS') {
+        setActiveTab('TASKS');
+      } else if (targetTab === 'ARENA') {
+        setActiveTab('ARENA');
+      }
+    },
+    []
+  );
+
   // === SERVER SNAPSHOT MERGE ===
+  const detectAndNotifyAuctionEvents = useCallback(
+    (list: DragonAuctionRecord[], uid: string | null): boolean => {
+      const currentPrefs = normalizeNotificationPrefs(latestStateRef.current.notificationPrefs);
+      const followedSet = new Set(latestStateRef.current.followedAuctionIds ?? []);
+      const prevEscrow = latestStateRef.current.activeEscrowBids ?? [];
+      let alertTriggered = false;
+
+      for (const auc of list) {
+        const prevAuc = prevAuctionsMapRef.current.get(auc.id);
+        const escrowMatch = prevEscrow.find((eb) => eb.auctionId === auc.id);
+        const isSeller = Boolean(uid && auc.sellerUid === uid);
+        const wasHighestBidder = Boolean(uid && prevAuc?.highestBidderUid === uid);
+        const isFollowed = followedSet.has(auc.id);
+        const isParticipant =
+          isSeller ||
+          Boolean(escrowMatch) ||
+          wasHighestBidder ||
+          Boolean(uid && auc.highestBidderUid === uid) ||
+          Boolean(uid && auc.winnerUid === uid);
+
+        // 0. New bid alert on a followed auction (local push notification even while browsing elsewhere / exited)
+        if (
+          isFollowed &&
+          auc.status === 'ACTIVE' &&
+          prevAuc &&
+          auc.bidCount > prevAuc.bidCount &&
+          (!uid || auc.highestBidderUid !== uid)
+        ) {
+          const bidPriceText =
+            auc.lastBidCurrency === 'CORN'
+              ? `${auc.currentCornPrice.toLocaleString()} ⚡`
+              : `${auc.currentStarsPrice.toLocaleString()} ★`;
+          const followBidTag = `follow_bid:${auc.id}:${auc.bidCount}`;
+          if (isAppBackgrounded()) {
+            void sendLocalNotification(
+              {
+                tag: followBidTag,
+                title: `🔔 مزايدة جديدة على ${auc.dragon.name}`,
+                body: `السعر الحالي وصل إلى ${bidPriceText}${auc.highestBidderName ? ` · المتصدر: ${auc.highestBidderName}` : ''}`,
+                category: 'auctions',
+                targetTab: 'AUCTIONS',
+                auctionId: auc.id,
+              },
+              currentPrefs,
+              handleNotificationNavigate
+            );
+          } else if (!isParticipant) {
+            showToast(`🔔 مزايدة جديدة على ${auc.dragon.name} (${bidPriceText})`);
+          }
+        }
+
+        if (!uid || !isParticipant) continue;
+
+        // 1. Outbid event (active auction where user was leading or holds escrow, now someone else leads)
+        if (
+          auc.status === 'ACTIVE' &&
+          (wasHighestBidder || Boolean(escrowMatch)) &&
+          auc.highestBidderUid &&
+          auc.highestBidderUid !== uid
+        ) {
+          const outbidKey = `outbid:${auc.id}:${auc.bidCount}:${auc.highestBidderUid}`;
+          if (!notifiedOutbidKeysRef.current.has(outbidKey)) {
+            notifiedOutbidKeysRef.current.add(outbidKey);
+            const refundText = escrowMatch
+              ? escrowMatch.currency === 'CORN'
+                ? `${escrowMatch.amount.toLocaleString()} ⚡`
+                : `${escrowMatch.amount.toLocaleString()} ★`
+              : '';
+            soundFX.playAuctionAlert();
+            triggerTelegramHaptic('warning');
+            setAuctionVisualAlert({
+              id: outbidKey,
+              kind: 'OUTBID',
+              auctionId: auc.id,
+              dragonName: auc.dragon.name,
+              rarity: auc.rarity,
+              skin: auc.dragon.skin,
+              message: `تم تجاوز سعرك على ${auc.dragon.name}!`,
+              subMessage: refundText
+                ? `المتصدر الحالي: ${auc.highestBidderName} · تم إرجاع ${refundText} لمحفظتك`
+                : `المتصدر الحالي: ${auc.highestBidderName}`,
+              createdAt: Date.now(),
+            });
+            void sendLocalNotification(
+              {
+                tag: outbidKey,
+                title: `🚨 تم تجاوز سعرك على ${auc.dragon.name}`,
+                body: refundText
+                  ? `المتصدر: ${auc.highestBidderName} · تم إرجاع ${refundText} لمحفظتك`
+                  : `المتصدر الحالي: ${auc.highestBidderName}`,
+                category: 'auctions',
+                targetTab: 'AUCTIONS',
+                auctionId: auc.id,
+              },
+              currentPrefs,
+              handleNotificationNavigate
+            );
+            alertTriggered = true;
+          }
+          continue;
+        }
+
+        // 2. Auction ended: Winner needs popup approval to receive dragon
+        if (auc.status === 'SOLD' && auc.winnerUid === uid && !auc.buyerClaimed) {
+          const endKey = `ended:won:${auc.id}`;
+          if (!notifiedEndedKeysRef.current.has(endKey)) {
+            notifiedEndedKeysRef.current.add(endKey);
+            soundFX.playVictory();
+            triggerTelegramHaptic('success');
+            setAuctionVisualAlert({
+              id: endKey,
+              kind: 'WON',
+              auctionId: auc.id,
+              dragonName: auc.dragon.name,
+              rarity: auc.rarity,
+              skin: auc.dragon.skin,
+              message: `مبروك! فزت بمزاد ${auc.dragon.name}`,
+              subMessage: 'وافق الآن من الإشعار المنبثق لإضافة التنين لحسابك',
+              createdAt: Date.now(),
+            });
+            void sendLocalNotification(
+              {
+                tag: endKey,
+                title: `🏆 مبروك! فزت بمزاد ${auc.dragon.name}`,
+                body: 'افتح التطبيق الآن للموافقة واستلام التنين في مجموعتك.',
+                category: 'auctions',
+                targetTab: 'AUCTIONS',
+                auctionId: auc.id,
+              },
+              currentPrefs,
+              handleNotificationNavigate
+            );
+            alertTriggered = true;
+          }
+          continue;
+        }
+
+        // 3. Auction ended: Seller sold dragon and needs popup approval to receive proceeds
+        if (auc.status === 'SOLD' && isSeller && !auc.sellerClaimed) {
+          const endKey = `ended:sold:${auc.id}`;
+          if (!notifiedEndedKeysRef.current.has(endKey)) {
+            notifiedEndedKeysRef.current.add(endKey);
+            soundFX.playChestOpen();
+            triggerTelegramHaptic('success');
+            setAuctionVisualAlert({
+              id: endKey,
+              kind: 'SOLD',
+              auctionId: auc.id,
+              dragonName: auc.dragon.name,
+              rarity: auc.rarity,
+              skin: auc.dragon.skin,
+              message: `تم بيع ${auc.dragon.name} في المزاد!`,
+              subMessage: 'وافق الآن من الإشعار المنبثق لإضافة الأرباح لحسابك',
+              createdAt: Date.now(),
+            });
+            void sendLocalNotification(
+              {
+                tag: endKey,
+                title: `💰 تم بيع ${auc.dragon.name} في المزاد!`,
+                body: 'افتح التطبيق الآن للموافقة وتحصيل أرباح البيع.',
+                category: 'auctions',
+                targetTab: 'AUCTIONS',
+                auctionId: auc.id,
+              },
+              currentPrefs,
+              handleNotificationNavigate
+            );
+            alertTriggered = true;
+          }
+          continue;
+        }
+
+        // 4. Auction ended: 0 bids expired -> seller needs popup approval to reclaim dragon
+        if (
+          auc.status === 'CANCELLED' &&
+          auc.settlementType === 'EXPIRED' &&
+          isSeller &&
+          !auc.sellerClaimed
+        ) {
+          const endKey = `ended:expired:${auc.id}`;
+          if (!notifiedEndedKeysRef.current.has(endKey)) {
+            notifiedEndedKeysRef.current.add(endKey);
+            soundFX.playTabSwitch();
+            triggerTelegramHaptic('medium');
+            setAuctionVisualAlert({
+              id: endKey,
+              kind: 'EXPIRED_RETURN',
+              auctionId: auc.id,
+              dragonName: auc.dragon.name,
+              rarity: auc.rarity,
+              skin: auc.dragon.skin,
+              message: `انتهت مدة مزاد ${auc.dragon.name} بدون مزايدات`,
+              subMessage: 'وافق لإرجاع التنين إلى قائمة التنانين في حسابك',
+              createdAt: Date.now(),
+            });
+            alertTriggered = true;
+          }
+          continue;
+        }
+
+        // 5. Auction ended and user lost to another bidder
+        if (
+          auc.status === 'SOLD' &&
+          auc.winnerUid !== uid &&
+          (Boolean(escrowMatch) || wasHighestBidder)
+        ) {
+          const endKey = `ended:lost:${auc.id}`;
+          if (!notifiedEndedKeysRef.current.has(endKey)) {
+            notifiedEndedKeysRef.current.add(endKey);
+            soundFX.playAuctionAlert();
+            triggerTelegramHaptic('warning');
+            setAuctionVisualAlert({
+              id: endKey,
+              kind: 'ENDED_LOST',
+              auctionId: auc.id,
+              dragonName: auc.dragon.name,
+              rarity: auc.rarity,
+              skin: auc.dragon.skin,
+              message: `انتهى مزاد ${auc.dragon.name} لصالح ${auc.highestBidderName}`,
+              subMessage: 'تمت إعادة قيمة عرضك إلى محفظتك تلقائياً',
+              createdAt: Date.now(),
+            });
+            alertTriggered = true;
+          }
+        }
+      }
+
+      prevAuctionsMapRef.current = new Map(list.map((a) => [a.id, a]));
+      return alertTriggered;
+    },
+    [handleNotificationNavigate, showToast]
+  );
+
   const checkAndRefundOutbidEscrow = useCallback(
-    (list: DragonAuctionRecord[], uid: string | null) => {
+    (list: DragonAuctionRecord[], uid: string | null, silentToast = false) => {
       if (!uid) return;
       const escrow = latestStateRef.current.activeEscrowBids ?? [];
       if (escrow.length === 0) return;
 
-      let refundTotal = 0;
+      let refundStars = 0;
+      let refundCorn = 0;
       const remainingEscrow = escrow.filter((eb) => {
         const match = list.find((a) => a.id === eb.auctionId);
         if (!match) return true;
@@ -277,259 +708,42 @@ export function useGameController() {
           match.status === 'CANCELLED' ||
           (match.status === 'SOLD' && match.winnerUid !== uid);
         if (outbidOrCancelled) {
-          refundTotal += eb.amount;
+          if (eb.currency === 'CORN') {
+            refundCorn += eb.amount;
+          } else {
+            refundStars += eb.amount;
+          }
           return false;
         }
         return true;
       });
 
-      if (refundTotal > 0) {
+      if (refundStars > 0 || refundCorn > 0) {
         setState((prev) => {
-          const grant = withEarnedEnergy(prev, refundTotal, true);
-          return {
+          const next = {
             ...prev,
-            corn: grant.corn,
+            stars: prev.stars + refundStars,
+            corn: prev.corn + refundCorn,
             activeEscrowBids: remainingEscrow,
           };
+          latestStateRef.current = next;
+          return next;
         });
-        showToast(`تمت إعادة ${refundTotal.toLocaleString()}⚡ لمحفظتك بعد تخطي عرضك في المزاد!`);
+        if (!silentToast) {
+          const parts: string[] = [];
+          if (refundStars > 0) parts.push(`${refundStars.toLocaleString()} ★`);
+          if (refundCorn > 0) parts.push(`${refundCorn.toLocaleString()}⚡`);
+          showToast(`تمت إعادة ${parts.join(' و ')} لمحفظتك بعد تخطي عرضك في المزاد!`);
+        }
       }
     },
     [showToast]
   );
 
-  const ensureVerifiedSession = useCallback(async (): Promise<boolean> => {
-    if (getVerifiedSessionToken()) return true;
-    const res = await verifyTelegramSession();
-    if (res.verified && res.user) {
-      setTgVerified(true);
-      if (res.publicId) {
-        setVerifiedPublicUid(res.publicId);
-      }
-      return true;
-    }
-    return false;
-  }, []);
-
-  const applyServerAllianceToPack = useCallback(
-    (prevPack: GameState['pack'], rawAlliance: Record<string, unknown> | null): GameState['pack'] => {
-      if (!rawAlliance) return prevPack;
-      const membersList = Array.isArray(rawAlliance.members)
-        ? (rawAlliance.members as RealAllianceMemberSnapshot[])
-        : prevPack.realMembers ?? [];
-      const msgs = Array.isArray(rawAlliance.messages)
-        ? (rawAlliance.messages as GameState['pack']['messages'])
-        : prevPack.messages;
-      const logs =
-        Array.isArray(rawAlliance.logs) && rawAlliance.logs.length > 0
-          ? (rawAlliance.logs as NonNullable<GameState['pack']['logs']>)
-          : prevPack.logs;
-
-      const memberRoles: Record<string, AllianceMemberRole> = {};
-      for (const m of membersList) {
-        if (m.publicId && m.role) {
-          memberRoles[m.publicId] = m.role;
-        }
-      }
-
-      return {
-        ...prevPack,
-        joined: true,
-        allianceId: typeof rawAlliance.id === 'string' ? rawAlliance.id : prevPack.allianceId,
-        packName: typeof rawAlliance.packName === 'string' ? rawAlliance.packName : prevPack.packName,
-        motto: typeof rawAlliance.motto === 'string' ? rawAlliance.motto : prevPack.motto,
-        emblemId: (typeof rawAlliance.emblemId === 'string'
-          ? rawAlliance.emblemId
-          : prevPack.emblemId) as AllianceEmblemId,
-        visibility:
-          rawAlliance.visibility === 'SECRET' || rawAlliance.visibility === 'PUBLIC'
-            ? rawAlliance.visibility
-            : prevPack.visibility ?? 'PUBLIC',
-        inviteCode:
-          typeof rawAlliance.inviteCode === 'string' ? rawAlliance.inviteCode : prevPack.inviteCode,
-        leaderPublicId:
-          typeof rawAlliance.leaderPublicId === 'string'
-            ? rawAlliance.leaderPublicId
-            : prevPack.leaderPublicId,
-        leaderName:
-          typeof rawAlliance.leaderName === 'string' ? rawAlliance.leaderName : prevPack.leaderName,
-        joinConditions:
-          rawAlliance.joinConditions && typeof rawAlliance.joinConditions === 'object'
-            ? (rawAlliance.joinConditions as AllianceJoinConditions)
-            : prevPack.joinConditions,
-        level: typeof rawAlliance.level === 'number' ? rawAlliance.level : prevPack.level,
-        xp: typeof rawAlliance.xp === 'number' ? Math.max(prevPack.xp ?? 0, rawAlliance.xp) : prevPack.xp,
-        power:
-          typeof rawAlliance.power === 'number'
-            ? Math.max(rawAlliance.power, membersList.reduce((a, m) => a + m.powerRating, 0))
-            : prevPack.power,
-        members: Math.max(1, membersList.length),
-        realMembers: membersList,
-        memberRoles: Object.keys(memberRoles).length > 0 ? memberRoles : prevPack.memberRoles,
-        treasuryCorn:
-          typeof rawAlliance.treasuryCorn === 'number'
-            ? Math.max(prevPack.treasuryCorn, rawAlliance.treasuryCorn)
-            : prevPack.treasuryCorn,
-        messages: msgs.slice(-35),
-        logs,
-      };
-    },
-    []
-  );
-
-  const applyServerSnapshot = useCallback(
-    (snapshot: {
-      publicId?: string;
-      myAlliance?: Record<string, unknown> | null;
-      alliances?: unknown[];
-      auctions?: unknown[];
-      leaderboard?: unknown[];
-      competition?: Record<string, unknown> | null;
-    }) => {
-      if (snapshot.publicId) {
-        setVerifiedPublicUid(snapshot.publicId);
-      }
-      if (Array.isArray(snapshot.alliances)) {
-        setAllianceDirectory(snapshot.alliances as RealAllianceDirectoryItem[]);
-      }
-      if (Array.isArray(snapshot.leaderboard)) {
-        setLeaderboardPlayers(snapshot.leaderboard as PlayerLeaderboardEntry[]);
-      }
-      if (Array.isArray(snapshot.auctions)) {
-        const aucList = snapshot.auctions as DragonAuctionRecord[];
-        setLiveAuctions(aucList);
-        checkAndRefundOutbidEscrow(aucList, snapshot.publicId || effectiveUidRef.current);
-      }
-
-      const comp = snapshot.competition;
-      if (comp && typeof comp === 'object') {
-        if (Array.isArray(comp.participants)) {
-          setCompetitionParticipants(comp.participants as CompetitionParticipantEntry[]);
-        }
-        if (Array.isArray(comp.feedChallenges)) {
-          setFeedChallenges(comp.feedChallenges as PlayerLeaderboardEntry[]);
-        }
-        setCompetitionMeta((prevMeta) => ({
-          cycleNumber:
-            typeof comp.cycleNumber === 'number' ? comp.cycleNumber : prevMeta.cycleNumber,
-          endsAt: typeof comp.endsAt === 'number' ? comp.endsAt : prevMeta.endsAt,
-          activeEventIndex:
-            typeof comp.activeEventIndex === 'number'
-              ? comp.activeEventIndex % WEEKEND_EVENTS.length
-              : prevMeta.activeEventIndex,
-          eventEndsAt:
-            typeof comp.eventEndsAt === 'number' ? comp.eventEndsAt : prevMeta.eventEndsAt,
-        }));
-      }
-
-      const hasAllianceUpdate = snapshot.myAlliance !== undefined;
-      if (hasAllianceUpdate || comp) {
-        setState((prev) => {
-          let nextPack = prev.pack;
-          if (hasAllianceUpdate) {
-            if (snapshot.myAlliance) {
-              nextPack = applyServerAllianceToPack(prev.pack, snapshot.myAlliance);
-            } else if (prev.pack.joined && prev.pack.allianceId) {
-              nextPack = {
-                ...prev.pack,
-                joined: false,
-                allianceId: undefined,
-                leaderPublicId: undefined,
-                leaderName: undefined,
-                visibility: undefined,
-                inviteCode: undefined,
-                memberRoles: {},
-                realMembers: [],
-              };
-            }
-          }
-
-          let nextTournament = prev.tournament;
-          let nextEventIndex = prev.weekendEventIndex;
-          let nextEventEndsAt = prev.weekendEventEndsAt;
-          if (comp && typeof comp === 'object') {
-            const cycleId = typeof comp.cycleId === 'string' ? comp.cycleId : prev.tournament.cycleId;
-            const cycleNumber =
-              typeof comp.cycleNumber === 'number'
-                ? comp.cycleNumber
-                : prev.tournament.cycleNumber ?? 1;
-            const endsAt = typeof comp.endsAt === 'number' ? comp.endsAt : prev.tournament.resetAt;
-            const cycleRolledOver = Boolean(
-              cycleId && prev.tournament.cycleId && cycleId !== prev.tournament.cycleId
-            );
-            nextTournament = {
-              score: cycleRolledOver ? 0 : prev.tournament.score,
-              claimedMilestones: cycleRolledOver ? [] : prev.tournament.claimedMilestones,
-              resetSeconds: endsAt
-                ? Math.max(0, Math.floor((endsAt - Date.now()) / 1000))
-                : prev.tournament.resetSeconds,
-              resetAt: endsAt,
-              cycleId,
-              cycleNumber,
-            };
-            if (typeof comp.activeEventIndex === 'number') {
-              nextEventIndex = comp.activeEventIndex % WEEKEND_EVENTS.length;
-            }
-            if (typeof comp.eventEndsAt === 'number') {
-              nextEventEndsAt = comp.eventEndsAt;
-            }
-          }
-
-          return {
-            ...prev,
-            pack: nextPack,
-            tournament: nextTournament,
-            weekendEventIndex: nextEventIndex,
-            weekendEventEndsAt: nextEventEndsAt,
-          };
-        });
-      }
-    },
-    [applyServerAllianceToPack, checkAndRefundOutbidEscrow]
-  );
-
-  const runPlayerSyncNow = useCallback(async () => {
-    if (!getVerifiedSessionToken()) return;
-    const cur = latestStateRef.current;
-    const res = await apiDispatchServerAction<{
-      publicId?: string;
-      myAlliance?: Record<string, unknown> | null;
-      alliances?: unknown[];
-      auctions?: unknown[];
-      leaderboard?: unknown[];
-      competition?: Record<string, unknown> | null;
-    }>({
-      type: 'PLAYER_SYNC',
-      payload: {
-        username: cur.username,
-        corn: cur.corn,
-        stars: cur.stars,
-        duckGold: cur.duckGold,
-        dmdTotal: cur.dmdTotal,
-        leaguePoints: cur.league.points,
-        totalFeeds: cur.stats.totalFeeds,
-        dailyActivityPoints: cur.pack.activityPoints ?? 0,
-        tournamentScore: cur.tournament.score,
-        tournamentCycleId: cur.tournament.cycleId,
-        dragons: cur.ducks.map((d) => ({
-          id: d.id,
-          name: d.name,
-          skin: d.skin,
-          rarity: d.rarity,
-          level: d.level,
-          customLevel: d.customLevel ?? 0,
-          skillLevel: d.skillLevel ?? 1,
-          trainingLevel: d.trainingLevel ?? 0,
-          gear: d.gear ?? 'none',
-          aura: d.aura ?? 'auto',
-          sizeTier: resolveDragonSize(d),
-        })),
-      },
-    });
-    if (res.ok && res.data) {
-      applyServerSnapshot(res.data);
-    }
-  }, [applyServerSnapshot]);
+  const isGenericName = (name?: string | null): boolean => {
+    const t = String(name || '').trim();
+    return !t || t === 'DRAGON_TAMER' || t === 'AMF Player' || /^TAMER_\d+$/i.test(t);
+  };
 
   const flushSaveNow = useCallback((stateToSave?: GameState) => {
     if (saveTimerRef.current) {
@@ -545,75 +759,304 @@ export function useGameController() {
     }
   }, []);
 
-  // Telegram Init & Session Verification (strictly Telegram-only, zero Google)
+  // Telegram Init (purely client-side, localStorage-only, zero backend/Google Cloud calls)
   useEffect(() => {
     const cleanup = initTelegramWebApp();
-    apiFetchPublicSnapshot()
-      .then((snap) => applyServerSnapshot(snap))
-      .catch(() => {});
-
-    verifyTelegramSession().then(async (res) => {
-      if (res.verified && res.user) {
-        setTgVerified(true);
-        if (res.publicId) {
-          setVerifiedPublicUid(res.publicId);
+    const tgUser = getTelegramUser();
+    if (tgUser) {
+      const displayName = (tgUser.displayName || tgUser.username || '').slice(0, 18);
+      if (displayName && !isGenericName(displayName)) {
+        const curName = latestStateRef.current.username;
+        if (isGenericName(curName)) {
+          latestStateRef.current = { ...latestStateRef.current, username: displayName };
         }
-        const displayName =
-          res.user.username ||
-          [res.user.first_name, res.user.last_name].filter(Boolean).join('_').slice(0, 18);
-        if (displayName) {
-          setState((prev) =>
-            prev.username === 'DRAGON_TAMER' ? { ...prev, username: displayName } : prev
+        setState((prev) =>
+          isGenericName(prev.username) ? { ...prev, username: displayName } : prev
+        );
+      }
+    }
+    return cleanup;
+  }, []);
+
+  // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
+  useEffect(() => {
+    const target = getTelegramLaunchTarget();
+    if (target) {
+      handleNotificationNavigate(target);
+    }
+  }, [handleNotificationNavigate]);
+
+  // Register Notification Service Worker, Handle Click Navigation, & Telegram Lifecycle
+  useEffect(() => {
+    void registerNotificationServiceWorker();
+    const unsubNav = subscribeNotificationNavigation((targetTab) => {
+      handleNotificationNavigate(targetTab);
+    });
+
+    const unsubLifecycle = subscribeTelegramLifecycle({
+      onActivated: () => {
+        setLocalNotifPermission(getLocalNotificationPermissionState());
+        void flushDueScheduledNotifications(
+          normalizeNotificationPrefs(latestStateRef.current.notificationPrefs),
+          handleNotificationNavigate
+        );
+      },
+      onDeactivated: () => {
+        const prefs = normalizeNotificationPrefs(latestStateRef.current.notificationPrefs);
+        const unclaimed = latestStateRef.current.dailyTasks.filter(
+          (t) => !t.claimed && t.progress >= t.target
+        );
+        if (unclaimed.length > 0) {
+          scheduleLocalNotification(
+            {
+              id: 'tasks_unclaimed_reminder',
+              tag: `tasks_unclaimed:${new Date().toDateString()}`,
+              title: `🎯 لديك ${unclaimed.length} مهام جاهزة للاستلام!`,
+              body: 'لا تنس استلام مكافآتك اليومية قبل انتهاء اليوم.',
+              category: 'tasks',
+              targetTab: 'TASKS',
+              triggerAt: Date.now() + 10 * 60 * 1000,
+            },
+            prefs,
+            handleNotificationNavigate
           );
         }
-        await runPlayerSyncNow();
-      }
+      },
     });
-    return cleanup;
-  }, [applyServerSnapshot, runPlayerSyncNow]);
 
-  // Consolidated Realtime Server Sync (every 26s, below 20 req/min rate limit)
+    return () => {
+      unsubNav();
+      unsubLifecycle();
+    };
+  }, [handleNotificationNavigate]);
+
+  // Schedule & fire local notifications for Feeding Cost Reset, Breeding, Events, and Tasks
   useEffect(() => {
-    const id = setInterval(async () => {
-      if (document.visibilityState === 'hidden') return;
-      if (getVerifiedSessionToken()) {
-        await runPlayerSyncNow();
+    const prefs = normalizeNotificationPrefs(state.notificationPrefs);
+    const now = Date.now();
+
+    // 1. Feeding cost reset timers & completion detection
+    const currentResetMap = new Map<string, number>();
+    for (const d of state.ducks) {
+      if (d.costResetEndsAt && d.costResetEndsAt > now) {
+        currentResetMap.set(d.id, d.costResetEndsAt);
+        scheduleLocalNotification(
+          {
+            id: `feed_reset:${d.id}`,
+            tag: `feed_reset:${d.id}:${d.costResetEndsAt}`,
+            title: `🍖 تجدد وقت إطعام ${d.name}!`,
+            body: 'عادت تكلفة الإطعام إلى الحد الأساسي ويمكنك إطعام تنينك الآن.',
+            category: 'feeding',
+            targetTab: 'DUCKS',
+            triggerAt: d.costResetEndsAt,
+          },
+          prefs,
+          handleNotificationNavigate
+        );
       } else {
-        const snap = await apiFetchPublicSnapshot();
-        applyServerSnapshot(snap);
+        cancelScheduledNotification(`feed_reset:${d.id}`);
+        const prevEnd = prevCostResetMapRef.current.get(d.id);
+        if (prevEnd && now >= prevEnd) {
+          void sendLocalNotification(
+            {
+              tag: `feed_reset_done:${d.id}:${prevEnd}`,
+              title: `🍖 تجدد وقت إطعام ${d.name}!`,
+              body: 'تمت إعادة ضبط تكلفة الإطعام للحد الأساسي.',
+              category: 'feeding',
+              targetTab: 'DUCKS',
+            },
+            prefs,
+            handleNotificationNavigate
+          );
+        }
       }
-    }, 26000);
-    return () => clearInterval(id);
-  }, [applyServerSnapshot, runPlayerSyncNow]);
-
-  // Refresh Alliance DB Directory & Member State immediately upon entering Swarms tab
-  useEffect(() => {
-    if (screen !== 'PLAYING' || activeTab !== 'GODS') return;
-    if (getVerifiedSessionToken()) {
-      void runPlayerSyncNow();
-    } else {
-      void apiFetchPublicSnapshot().then((snap) => applyServerSnapshot(snap));
     }
-  }, [screen, activeTab, applyServerSnapshot, runPlayerSyncNow]);
+    prevCostResetMapRef.current = currentResetMap;
 
-  // Live 30s Auction Cycle Watcher when viewing MARKET tab (syncs right as 30s drops/closes happen)
+    // 2. Dragon breeding gate completion timers
+    const currentBreedMap = new Map<string, number>();
+    for (const d of state.ducks) {
+      if (d.breedingEndsAt && d.breedingEndsAt > now) {
+        currentBreedMap.set(d.id, d.breedingEndsAt);
+        scheduleLocalNotification(
+          {
+            id: `breed_done:${d.id}`,
+            tag: `breed_done:${d.id}:${d.breedingEndsAt}`,
+            title: `✨ اكتمل تطوير ${d.name}!`,
+            body: 'انتهت مدة بوابة الترقية وأصبح تنينك أقوى الآن.',
+            category: 'feeding',
+            targetTab: 'DUCKS',
+            triggerAt: d.breedingEndsAt,
+          },
+          prefs,
+          handleNotificationNavigate
+        );
+      } else {
+        cancelScheduledNotification(`breed_done:${d.id}`);
+        const prevEnd = prevBreedingMapRef.current.get(d.id);
+        if (prevEnd && now >= prevEnd) {
+          void sendLocalNotification(
+            {
+              tag: `breed_done_fire:${d.id}:${prevEnd}`,
+              title: `✨ اكتمل تطوير ${d.name}!`,
+              body: 'انتهت بوابة الترقية وارتفع مستوى التنين.',
+              category: 'feeding',
+              targetTab: 'DUCKS',
+            },
+            prefs,
+            handleNotificationNavigate
+          );
+        }
+      }
+    }
+    prevBreedingMapRef.current = currentBreedMap;
+
+    // 3. Events (Weekend/Live event rotation, Timed Bonus, Extra Chest, Tournament)
+    const eventEndsAt = state.weekendEventEndsAt ?? competitionMeta.eventEndsAt;
+    if (eventEndsAt && eventEndsAt > now + 5000) {
+      const nextEventIdx = ((state.weekendEventIndex ?? 0) + 1) % WEEKEND_EVENTS.length;
+      scheduleLocalNotification(
+        {
+          id: 'live_event_rotation',
+          tag: `live_event:${eventEndsAt}`,
+          title: `🎉 حدث جديد متاح الآن: ${WEEKEND_EVENTS[nextEventIdx]?.title ?? 'مضاعف التنانين'}`,
+          body: 'ادخل الآن للاستفادة من مكافآت ومضاعفات الحدث المباشر!',
+          category: 'events',
+          targetTab: 'TASKS',
+          triggerAt: eventEndsAt,
+        },
+        prefs,
+        handleNotificationNavigate
+      );
+    }
+
+    if (prevEventIndexRef.current !== state.weekendEventIndex) {
+      prevEventIndexRef.current = state.weekendEventIndex;
+      const curEvent = WEEKEND_EVENTS[state.weekendEventIndex % WEEKEND_EVENTS.length];
+      void sendLocalNotification(
+        {
+          tag: `event_started:${state.weekendEventIndex}:${Math.floor(now / 60000)}`,
+          title: `🎉 انطلق حدث: ${curEvent?.title ?? 'حدث خاص'}`,
+          body: curEvent?.desc || 'مكافآت إضافية نشطة الآن في عالم التنانين!',
+          category: 'events',
+          targetTab: 'TASKS',
+        },
+        prefs,
+        handleNotificationNavigate
+      );
+    }
+
+    if (timedBonusReadyAt > now + 5000) {
+      scheduleLocalNotification(
+        {
+          id: 'timed_bonus_ready',
+          tag: `timed_bonus:${timedBonusReadyAt}`,
+          title: '⚡ الهدية المؤقتة جاهزة للاستلام!',
+          body: 'افتح اللعبة لاستلام طاقة إضافية مجانية لتنانينك.',
+          category: 'events',
+          targetTab: 'DUCKS',
+          triggerAt: timedBonusReadyAt,
+        },
+        prefs,
+        handleNotificationNavigate
+      );
+    }
+
+    if (extraChestReadyAt > now + 5000) {
+      scheduleLocalNotification(
+        {
+          id: 'extra_chest_ready',
+          tag: `extra_chest:${extraChestReadyAt}`,
+          title: '🎁 الصندوق الإضافي جاهز للفتح!',
+          body: 'افتح صندوق المكافآت الآن قبل بدء الدورة التالية.',
+          category: 'events',
+          targetTab: 'DUCKS',
+          triggerAt: extraChestReadyAt,
+        },
+        prefs,
+        handleNotificationNavigate
+      );
+    }
+
+    // 4. Daily tasks newly completed notification
+    const nextReadySet = new Set<string>();
+    const newlyCompletedTitles: string[] = [];
+    for (const task of state.dailyTasks) {
+      if (!task.claimed && task.progress >= task.target) {
+        nextReadySet.add(task.id);
+        if (!prevReadyTaskIdsRef.current.has(task.id)) {
+          newlyCompletedTitles.push(task.title);
+        }
+      }
+    }
+    prevReadyTaskIdsRef.current = nextReadySet;
+
+    if (newlyCompletedTitles.length > 0 && isAppBackgrounded()) {
+      void sendLocalNotification(
+        {
+          tag: `task_ready:${newlyCompletedTitles[0]}:${Math.floor(now / 60000)}`,
+          title: `🎯 مهمة مكتملة: ${newlyCompletedTitles[0]}`,
+          body: 'مهمتك جاهزة الآن — افتح تبويب المهام لاستلام المكافأة!',
+          category: 'tasks',
+          targetTab: 'TASKS',
+        },
+        prefs,
+        handleNotificationNavigate
+      );
+    }
+  }, [
+    state.ducks,
+    state.dailyTasks,
+    state.weekendEventIndex,
+    state.weekendEventEndsAt,
+    state.notificationPrefs,
+    competitionMeta.eventEndsAt,
+    timedBonusReadyAt,
+    extraChestReadyAt,
+    handleNotificationNavigate,
+  ]);
+
+  // Local Auction Expiry Watcher (pure browser localStorage, zero server polling)
   useEffect(() => {
-    if (screen !== 'PLAYING' || activeTab !== 'MARKET') return;
-    const nowMs = Date.now();
-    const nextCycleEnds = liveAuctions
-      .filter((a) => a.status === 'ACTIVE')
-      .map((a) => a.cycleEndsAtMs || nowMs + 10000);
-    const earliest = nextCycleEnds.length > 0 ? Math.min(...nextCycleEnds) : nowMs + 10000;
-    const waitMs = Math.max(2500, Math.min(10000, earliest + 400 - nowMs));
-
-    const t = setTimeout(async () => {
+    if (screen !== 'PLAYING') return;
+    const expiryWatchId = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      const snap = await apiFetchPublicSnapshot();
-      applyServerSnapshot(snap);
-    }, waitMs);
+      const now = Date.now();
+      const curList = liveAuctionsRef.current;
+      const hasExpired = curList.some((a) => a.status === 'ACTIVE' && now >= a.endsAtMs);
+      if (!hasExpired) return;
+      const updated = curList.map((a) => {
+        if (a.status !== 'ACTIVE' || now < a.endsAtMs) return a;
+        if (a.bidCount > 0 && a.highestBidderUid) {
+          return {
+            ...a,
+            status: 'SOLD' as const,
+            winnerUid: a.highestBidderUid,
+            settlementType: 'BID' as const,
+            auctionPhase: 'SOLD' as const,
+          };
+        }
+        return {
+          ...a,
+          status: 'CANCELLED' as const,
+          settlementType: 'EXPIRED' as const,
+          auctionPhase: 'CANCELLED' as const,
+        };
+      });
+      const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
+      setLiveAuctions(normalized);
+      saveLocalAuctions(normalized);
+      const alerted = detectAndNotifyAuctionEvents(normalized, effectiveUidRef.current);
+      checkAndRefundOutbidEscrow(normalized, effectiveUidRef.current, alerted);
+    }, 2000);
+    return () => clearInterval(expiryWatchId);
+  }, [screen, checkAndRefundOutbidEscrow, detectAndNotifyAuctionEvents]);
 
+  useEffect(() => {
+    if (!auctionVisualAlert) return;
+    const t = setTimeout(() => setAuctionVisualAlert(null), 6500);
     return () => clearTimeout(t);
-  }, [screen, activeTab, liveAuctions, applyServerSnapshot]);
+  }, [auctionVisualAlert]);
 
   useEffect(() => {
     if (!toast) return;
@@ -637,7 +1080,7 @@ export function useGameController() {
         if (dirtySaveRef.current) {
           flushSaveNow();
         }
-      }, 4500);
+      }, 300);
     }
   }, [state, flushSaveNow]);
 
@@ -690,11 +1133,33 @@ export function useGameController() {
     setActiveTab(tab);
   }, []);
 
-  const openDragonAuctionFor = useCallback((dragonId?: string) => {
+  const openDragonAuctionFor = useCallback(
+    (dragonId?: string) => {
+      if (dragonId) {
+        const targetDragon = latestStateRef.current.ducks.find((d) => d.id === dragonId);
+        if (targetDragon && !isAllowedAuctionRarity(targetDragon.rarity)) {
+          soundFX.playError();
+          showToast(AUCTION_FORBIDDEN_RARITY_MESSAGE);
+          return;
+        }
+      }
+      soundFX.playTabSwitch();
+      setMarketPreselect({
+        section: 'DUCKS',
+        dragonId,
+        openComposer: true,
+        nonce: Date.now(),
+      });
+      setActiveTab('MARKET');
+    },
+    [showToast]
+  );
+
+  const openAuctionMarketView = useCallback(() => {
     soundFX.playTabSwitch();
     setMarketPreselect({
       section: 'DUCKS',
-      dragonId,
+      openComposer: false,
       nonce: Date.now(),
     });
     setActiveTab('MARKET');
@@ -714,49 +1179,9 @@ export function useGameController() {
     }
   }, [initialLoaded.offlineDmdEarned, offlineNoticeShown, showToast]);
 
-  // === REAL ALLIANCE SERVER + LOCAL HANDLERS ===
-  const handleRefreshAlliances = useCallback(async () => {
-    const snap = await apiFetchPublicSnapshot();
-    applyServerSnapshot(snap);
-  }, [applyServerSnapshot]);
-
-  const translateAllianceError = useCallback((reason?: string): string => {
-    switch (reason) {
-      case 'ALLIANCE_NAME_EXISTS':
-        return 'يوجد سرب بهذا الاسم بالفعل، اختر اسماً آخر.';
-      case 'ALLIANCE_NAME_TOO_SHORT':
-        return 'اسم السرب يجب أن يكون 3 أحرف على الأقل.';
-      case 'ALREADY_IN_ALLIANCE':
-        return 'أنت منضم بالفعل إلى سرب، غادره أولاً.';
-      case 'INVALID_SECRET_INVITE_CODE':
-        return 'رمز الدعوة السري غير صحيح.';
-      case 'MISSING_INVITE_CODE':
-        return 'أدخل رمز الدعوة السري للانضمام.';
-      case 'ALLIANCE_NOT_FOUND':
-        return 'لم يتم العثور على هذا السرب.';
-      case 'JOIN_CONDITIONS_NOT_MET':
-        return 'تنانينك أو قوتك لم تستوفِ شروط الانضمام لهذا السرب بعد.';
-      case 'ALLIANCE_FULL':
-        return 'السرب مكتمل العدد حالياً.';
-      case 'LEAVE_CURRENT_ALLIANCE_FIRST':
-        return 'غادر سربك الحالي أولاً.';
-      case 'LEADER_ONLY_ACTION':
-        return 'هذه الصلاحية مخصصة لقائد السرب (R5) فقط.';
-      case 'INSUFFICIENT_ALLIANCE_RANK':
-        return 'رتبتك الحالية لا تمنحك هذه الصلاحية.';
-      case 'CANNOT_MANAGE_EQUAL_OR_HIGHER_RANK':
-        return 'لا يمكنك تعديل أو طرد عضو برتبة مساوية أو أعلى منك.';
-      case 'CANNOT_DEMOTE_BELOW_MEMBER':
-        return 'العضو بالفعل في أدنى رتبة (عضو R1).';
-      case 'CANNOT_PROMOTE_SELF':
-      case 'CANNOT_KICK_SELF':
-      case 'ALREADY_LEADER':
-        return 'لا يمكن تطبيق هذا الإجراء على حسابك.';
-      case 'TARGET_NOT_IN_ALLIANCE':
-        return 'العضو المحدد غير موجود في السرب حالياً.';
-      default:
-        return 'تعذر تنفيذ العملية حالياً، حاول مرة أخرى.';
-    }
+  // === LOCAL ALLIANCE & BATTLE HANDLERS (localStorage-only) ===
+  const handleRefreshAlliances = useCallback(() => {
+    setAllianceDirectory(loadLocalAlliances());
   }, []);
 
   const handleCreateAlliance = async (data: {
@@ -766,120 +1191,191 @@ export function useGameController() {
     visibility?: AllianceVisibility;
     joinConditions: AllianceJoinConditions;
   }): Promise<boolean> => {
-    const authed = await ensureVerifiedSession();
-    if (!authed) {
+    const cleanName = data.packName.trim().slice(0, 28);
+    if (cleanName.length < 3) {
       soundFX.playError();
-      showToast('تعذر توثيق الجلسة مع الخادم لإنشاء السرب.');
+      showToast('اسم السرب يجب أن يكون 3 أحرف على الأقل.');
       return false;
     }
-    await runPlayerSyncNow();
+    const cur = latestStateRef.current;
+    if (cur.pack.joined) {
+      soundFX.playError();
+      showToast('أنت منضم بالفعل إلى سرب، غادره أولاً.');
+      return false;
+    }
     const visibility: AllianceVisibility = data.visibility === 'SECRET' ? 'SECRET' : 'PUBLIC';
-    const res = await apiDispatchServerAction<{
-      alliance?: Record<string, unknown>;
-      alliances?: unknown[];
-    }>({
-      type: 'ALLIANCE_CREATE',
-      packName: data.packName,
-      motto: data.motto,
+    const allianceId = `ally_${Date.now().toString(36)}`;
+    const inviteCode = `DRG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const totalPower = Math.max(
+      100,
+      Math.round(cur.ducks.reduce((acc, d) => acc + (d.powerRating ?? 100), 0))
+    );
+    const selfMember: RealAllianceMemberSnapshot = {
+      publicId: effectiveCurrentUid,
+      displayName: cur.username,
+      avatarUrl: cur.ducks[cur.activeDuckIndex]?.skin ?? 'aqua',
+      role: 'LEADER',
+      rank: 'قائد السرب',
+      powerRating: totalPower,
+      donatedEnergy: 0,
+      donatedTech: 0,
+      rallyScore: 0,
+      dailyActivity: 0,
+      online: true,
+      lastSeenAr: 'متصل الآن',
+    };
+
+    const newDirectoryItem: RealAllianceDirectoryItem = {
+      id: allianceId,
+      packName: cleanName,
+      motto: data.motto.trim().slice(0, 72) || 'وحدة التنانين تفتح أبواب المجد وعرش AMF',
       emblemId: data.emblemId,
       visibility,
+      leaderName: cur.username,
+      level: 1,
+      memberCount: 1,
+      onlineCount: 1,
+      maxMembers: 20,
+      power: totalPower,
+      treasuryCorn: 0,
+      bossLevel: 1,
       joinConditions: data.joinConditions,
-    });
-    if (!res.ok || !res.data?.alliance) {
-      soundFX.playError();
-      showToast(translateAllianceError(res.reason));
-      return false;
-    }
-    if (Array.isArray(res.data.alliances)) {
-      setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-    }
-    const createdAlliance = res.data.alliance;
+    };
+    const nextDirectory = [newDirectoryItem, ...loadLocalAlliances().filter((a) => a.id !== allianceId)];
+    saveLocalAlliances(nextDirectory);
+    setAllianceDirectory(nextDirectory);
+
     let grantedEnergy = 0;
-    setState((p) => {
-      const energyGrant = withEarnedEnergy(p, 260);
-      grantedEnergy = energyGrant.corn - p.corn;
-      return {
-        ...p,
-        corn: energyGrant.corn,
-        treasury: energyGrant.treasury,
-        pack: applyServerAllianceToPack(
-          {
-            ...p.pack,
-            joined: true,
-            allianceCoins: (p.pack.allianceCoins ?? 60) + 60,
-            questBaselines: p.pack.questBaselines ?? {
-              feeds: p.stats.totalFeeds,
-              merges: p.stats.totalMerges,
-              errands: p.stats.totalErrands,
-            },
-          },
-          createdAlliance
-        ),
-      };
-    });
+    const energyGrant = withEarnedEnergy(cur, 260);
+    grantedEnergy = energyGrant.corn - cur.corn;
+    const nextState: GameState = {
+      ...cur,
+      corn: energyGrant.corn,
+      treasury: energyGrant.treasury,
+      pack: {
+        ...cur.pack,
+        joined: true,
+        allianceId,
+        packName: newDirectoryItem.packName,
+        motto: newDirectoryItem.motto,
+        emblemId: data.emblemId,
+        visibility,
+        inviteCode,
+        leaderPublicId: effectiveCurrentUid,
+        leaderName: cur.username,
+        level: 1,
+        xp: 0,
+        members: 1,
+        power: totalPower,
+        treasuryCorn: 0,
+        bossLevel: 1,
+        bossHp: 12500,
+        bossMaxHp: 12500,
+        joinConditions: data.joinConditions,
+        memberRoles: { [effectiveCurrentUid]: 'LEADER' },
+        realMembers: [selfMember],
+        allianceCoins: (cur.pack.allianceCoins ?? 60) + 60,
+        questBaselines: cur.pack.questBaselines ?? {
+          feeds: cur.stats.totalFeeds,
+          merges: cur.stats.totalMerges,
+          errands: cur.stats.totalErrands,
+        },
+        swarmDragon: cur.pack.swarmDragon ?? createInitialSwarmDragonState(),
+        ledger: cur.pack.ledger ?? createInitialAllianceLedger(),
+        techLevels: cur.pack.techLevels ?? createInitialTechLevels(),
+        techFunding: cur.pack.techFunding ?? createInitialTechFunding(),
+        coopProgress: cur.pack.coopProgress ?? createInitialCoopProgress(),
+        rewardPool: cur.pack.rewardPool ?? createInitialRewardPool(),
+        notifications: cur.pack.notifications ?? createInitialAllianceNotifications(),
+        logs: cur.pack.logs ?? createInitialAllianceLogs(),
+      },
+    };
+    commitState(nextState);
+    flushSaveNow(nextState);
     soundFX.playGodConfirm();
     triggerTelegramHaptic('success');
-    const inviteCode = typeof createdAlliance.inviteCode === 'string' ? createdAlliance.inviteCode : '';
     showToast(
-      visibility === 'SECRET' && inviteCode
-        ? `🔒 تم تأسيس السرب السري "${data.packName}"! رمز الدعوة: ${inviteCode} (+${grantedEnergy} طعام)`
-        : `👑 تم تأسيس سرب "${data.packName}" بنجاح (+${grantedEnergy} طعام)!`
+      visibility === 'SECRET'
+        ? `🔒 تم تأسيس السرب السري "${cleanName}"! رمز الدعوة: ${inviteCode} (+${grantedEnergy} طعام)`
+        : `👑 تم تأسيس سرب "${cleanName}" بنجاح (+${grantedEnergy} طعام)!`
     );
     return true;
   };
 
-  const handleJoinAllianceById = async (allianceId: string, inviteCode?: string): Promise<boolean> => {
-    const authed = await ensureVerifiedSession();
-    if (!authed) {
+  const handleJoinAllianceById = async (allianceId: string, _inviteCode?: string): Promise<boolean> => {
+    const cur = latestStateRef.current;
+    if (cur.pack.joined) {
       soundFX.playError();
-      showToast('تعذر توثيق الجلسة مع الخادم للانضمام للسرب.');
+      showToast('أنت منضم بالفعل إلى سرب، غادره أولاً.');
       return false;
     }
-    await runPlayerSyncNow();
-    const res = await apiDispatchServerAction<{
-      alliance?: Record<string, unknown>;
-      alliances?: unknown[];
-    }>({
-      type: 'ALLIANCE_JOIN',
-      allianceId,
-      inviteCode,
-    });
-    if (!res.ok || !res.data?.alliance) {
+    const dir = loadLocalAlliances();
+    const target = dir.find((a) => a.id === allianceId) ?? dir[0];
+    if (!target) {
       soundFX.playError();
-      showToast(translateAllianceError(res.reason));
+      showToast('لم يتم العثور على هذا السرب محلياً — يمكنك تأسيس سرب جديد!');
       return false;
     }
-    if (Array.isArray(res.data.alliances)) {
-      setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-    }
-    const joinedAlliance = res.data.alliance;
-    let grantedEnergy = 0;
-    setState((p) => {
-      const energyGrant = withEarnedEnergy(p, 260);
-      grantedEnergy = energyGrant.corn - p.corn;
-      return {
-        ...p,
-        corn: energyGrant.corn,
-        treasury: energyGrant.treasury,
-        pack: applyServerAllianceToPack(
-          {
-            ...p.pack,
-            joined: true,
-            allianceCoins: (p.pack.allianceCoins ?? 60) + 60,
-            questBaselines: p.pack.questBaselines ?? {
-              feeds: p.stats.totalFeeds,
-              merges: p.stats.totalMerges,
-              errands: p.stats.totalErrands,
-            },
-          },
-          joinedAlliance
-        ),
-      };
-    });
+    const totalPower = Math.max(
+      100,
+      Math.round(cur.ducks.reduce((acc, d) => acc + (d.powerRating ?? 100), 0))
+    );
+    const selfMember: RealAllianceMemberSnapshot = {
+      publicId: effectiveCurrentUid,
+      displayName: cur.username,
+      avatarUrl: cur.ducks[cur.activeDuckIndex]?.skin ?? 'aqua',
+      role: 'MEMBER',
+      rank: 'عضو',
+      powerRating: totalPower,
+      donatedEnergy: 0,
+      donatedTech: 0,
+      rallyScore: 0,
+      dailyActivity: 0,
+      online: true,
+      lastSeenAr: 'متصل الآن',
+    };
+    const nextDir = dir.map((a) =>
+      a.id === target.id
+        ? { ...a, memberCount: Math.min(a.maxMembers, a.memberCount + 1), power: a.power + totalPower }
+        : a
+    );
+    saveLocalAlliances(nextDir);
+    setAllianceDirectory(nextDir);
+
+    const energyGrant = withEarnedEnergy(cur, 260);
+    const grantedEnergy = energyGrant.corn - cur.corn;
+    const nextState: GameState = {
+      ...cur,
+      corn: energyGrant.corn,
+      treasury: energyGrant.treasury,
+      pack: {
+        ...cur.pack,
+        joined: true,
+        allianceId: target.id,
+        packName: target.packName,
+        motto: target.motto,
+        emblemId: target.emblemId,
+        visibility: target.visibility,
+        leaderName: target.leaderName,
+        level: target.level,
+        members: target.memberCount + 1,
+        power: target.power + totalPower,
+        joinConditions: target.joinConditions,
+        memberRoles: { [effectiveCurrentUid]: 'MEMBER' },
+        realMembers: [selfMember],
+        allianceCoins: (cur.pack.allianceCoins ?? 60) + 60,
+        questBaselines: cur.pack.questBaselines ?? {
+          feeds: cur.stats.totalFeeds,
+          merges: cur.stats.totalMerges,
+          errands: cur.stats.totalErrands,
+        },
+      },
+    };
+    commitState(nextState);
+    flushSaveNow(nextState);
     soundFX.playGodConfirm();
     triggerTelegramHaptic('success');
-    const joinedName = typeof joinedAlliance.packName === 'string' ? joinedAlliance.packName : 'السرب';
-    showToast(`🛡️ انضممت إلى "${joinedName}" (+${grantedEnergy} طعام و +60 عملة سرب)!`);
+    showToast(`🛡️ انضممت إلى "${target.packName}" (+${grantedEnergy} طعام و +60 عملة سرب)!`);
     return true;
   };
 
@@ -890,62 +1386,51 @@ export function useGameController() {
       showToast('أدخل رمز الدعوة السري أولاً.');
       return false;
     }
-    return handleJoinAllianceById('', cleanCode);
+    const dir = loadLocalAlliances();
+    const target = dir[0];
+    if (!target) {
+      soundFX.playError();
+      showToast('لا توجد أسراب محلية بهذا الرمز حالياً.');
+      return false;
+    }
+    return handleJoinAllianceById(target.id, cleanCode);
   };
 
-  const handleLeavePack = async () => {
-    if (!latestStateRef.current.pack.joined) return;
-    if (await ensureVerifiedSession()) {
-      const res = await apiDispatchServerAction<{ alliances?: unknown[] }>({
-        type: 'ALLIANCE_LEAVE',
-      });
-      if (res.ok && Array.isArray(res.data?.alliances)) {
-        setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-      }
+  const handleLeavePack = () => {
+    const cur = latestStateRef.current;
+    if (!cur.pack.joined) return;
+    if (cur.pack.allianceId) {
+      const nextDir = loadLocalAlliances().filter((a) => a.id !== cur.pack.allianceId);
+      saveLocalAlliances(nextDir);
+      setAllianceDirectory(nextDir);
     }
     runCentralAction({ type: 'LEAVE_PACK_LOCAL' });
   };
 
-  const handlePromoteDemoteMember = async (memberId: string, direction: 'UP' | 'DOWN') => {
+  const handlePromoteDemoteMember = (memberId: string, direction: 'UP' | 'DOWN') => {
     const cur = latestStateRef.current;
     const member = (cur.pack.realMembers ?? []).find((m) => m.publicId === memberId);
     if (!member || member.role === 'LEADER') return;
-    if (!(await ensureVerifiedSession()) || !cur.pack.allianceId) {
-      soundFX.playError();
-      showToast('يلزم اتصال موثق بالسرب لتعديل الرتب.');
-      return;
-    }
-    const res = await apiDispatchServerAction<{
-      alliance?: Record<string, unknown>;
-      alliances?: unknown[];
-    }>({
-      type: 'ALLIANCE_MEMBER_ACTION',
-      allianceId: cur.pack.allianceId,
-      targetPublicId: memberId,
-      action: direction === 'UP' ? 'PROMOTE' : 'DEMOTE',
-    });
-    if (!res.ok || !res.data?.alliance) {
-      soundFX.playError();
-      showToast(translateAllianceError(res.reason));
-      return;
-    }
-    const nextAlliance = res.data.alliance;
-    if (Array.isArray(res.data.alliances)) {
-      setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-    }
-    setState((p) => ({
-      ...p,
-      pack: applyServerAllianceToPack(p.pack, nextAlliance),
-    }));
-    soundFX.playGodConfirm();
-    triggerTelegramHaptic('light');
-    showToast(
-      res.receipt?.message ||
-        `${direction === 'UP' ? '⬆️ تمت ترقية' : '⬇️ تم خفض'} ${member.displayName} بنجاح!`
+    const order: AllianceMemberRole[] = ['MEMBER', 'ELITE', 'DEPUTY'];
+    const idx = order.indexOf(member.role);
+    const nextIdx = direction === 'UP' ? Math.min(order.length - 1, idx + 1) : Math.max(0, idx - 1);
+    const nextRole = order[nextIdx];
+    const nextMembers = (cur.pack.realMembers ?? []).map((m) =>
+      m.publicId === memberId ? { ...m, role: nextRole } : m
     );
+    commitState({
+      ...cur,
+      pack: {
+        ...cur.pack,
+        realMembers: nextMembers,
+        memberRoles: { ...(cur.pack.memberRoles ?? {}), [memberId]: nextRole },
+      },
+    });
+    soundFX.playGodConfirm();
+    showToast(`${direction === 'UP' ? '⬆️ تمت ترقية' : '⬇️ تم خفض'} ${member.displayName}!`);
   };
 
-  const handleKickMember = async (memberId: string) => {
+  const handleKickMember = (memberId: string) => {
     const cur = latestStateRef.current;
     const member = (cur.pack.realMembers ?? []).find((m) => m.publicId === memberId);
     if (!member) return;
@@ -954,205 +1439,114 @@ export function useGameController() {
       showToast('لا يمكن طرد قائد السرب!');
       return;
     }
-    if (!(await ensureVerifiedSession()) || !cur.pack.allianceId) {
-      soundFX.playError();
-      showToast('يلزم اتصال موثق بالسرب لإدارة الأعضاء.');
-      return;
-    }
-    const res = await apiDispatchServerAction<{
-      alliance?: Record<string, unknown>;
-      alliances?: unknown[];
-    }>({
-      type: 'ALLIANCE_MEMBER_ACTION',
-      allianceId: cur.pack.allianceId,
-      targetPublicId: memberId,
-      action: 'KICK',
+    const nextMembers = (cur.pack.realMembers ?? []).filter((m) => m.publicId !== memberId);
+    commitState({
+      ...cur,
+      pack: {
+        ...cur.pack,
+        realMembers: nextMembers,
+        members: Math.max(1, nextMembers.length),
+      },
     });
-    if (!res.ok || !res.data?.alliance) {
-      soundFX.playError();
-      showToast(translateAllianceError(res.reason));
-      return;
-    }
-    const nextAlliance = res.data.alliance;
-    if (Array.isArray(res.data.alliances)) {
-      setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-    }
-    setState((p) => ({
-      ...p,
-      pack: applyServerAllianceToPack(p.pack, nextAlliance),
-    }));
     soundFX.playTabSwitch();
-    triggerTelegramHaptic('medium');
-    showToast(res.receipt?.message || `تم طرد ${member.displayName} من السرب.`);
+    showToast(`تم طرد ${member.displayName} من السرب.`);
   };
 
-  const handleTransferLeadership = async (targetPublicId: string) => {
+  const handleTransferLeadership = (targetPublicId: string) => {
     const cur = latestStateRef.current;
     const member = (cur.pack.realMembers ?? []).find((m) => m.publicId === targetPublicId);
     if (!member || member.role === 'LEADER') return;
-    if (!(await ensureVerifiedSession()) || !cur.pack.allianceId) {
-      soundFX.playError();
-      showToast('يلزم اتصال موثق بالسرب لنقل القيادة.');
-      return;
-    }
-    const res = await apiDispatchServerAction<{
-      alliance?: Record<string, unknown>;
-      alliances?: unknown[];
-    }>({
-      type: 'ALLIANCE_MEMBER_ACTION',
-      allianceId: cur.pack.allianceId,
-      targetPublicId,
-      action: 'TRANSFER_LEADERSHIP',
+    const nextMembers = (cur.pack.realMembers ?? []).map((m) => {
+      if (m.publicId === targetPublicId) return { ...m, role: 'LEADER' as const };
+      if (m.publicId === effectiveCurrentUid) return { ...m, role: 'DEPUTY' as const };
+      return m;
     });
-    if (!res.ok || !res.data?.alliance) {
-      soundFX.playError();
-      showToast(translateAllianceError(res.reason));
-      return;
-    }
-    const nextAlliance = res.data.alliance;
-    if (Array.isArray(res.data.alliances)) {
-      setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-    }
-    setState((p) => ({
-      ...p,
-      pack: applyServerAllianceToPack(p.pack, nextAlliance),
-    }));
+    commitState({
+      ...cur,
+      pack: {
+        ...cur.pack,
+        leaderPublicId: targetPublicId,
+        leaderName: member.displayName,
+        realMembers: nextMembers,
+      },
+    });
     soundFX.playGodConfirm();
-    triggerTelegramHaptic('success');
-    showToast(`👑 تم نقل قيادة السرب إلى ${member.displayName} بنجاح!`);
+    showToast(`👑 تم نقل قيادة السرب إلى ${member.displayName}!`);
   };
 
-  const handleUpdateAllianceIdentity = async (
+  const handleUpdateAllianceIdentity = (
     nextName: string,
     nextMotto: string,
     emblemId: AllianceEmblemId,
     visibility?: AllianceVisibility
   ) => {
-    const cur = latestStateRef.current;
-    if (cur.pack.allianceId) {
-      if (!(await ensureVerifiedSession())) {
-        soundFX.playError();
-        showToast('تعذر توثيق الجلسة لتحديث هوية السرب.');
-        return;
-      }
-      const res = await apiDispatchServerAction<{
-        alliance?: Record<string, unknown>;
-        alliances?: unknown[];
-      }>({
-        type: 'ALLIANCE_UPDATE_IDENTITY',
-        allianceId: cur.pack.allianceId,
-        packName: nextName,
-        motto: nextMotto,
-        emblemId,
-        visibility,
-      });
-      if (!res.ok || !res.data?.alliance) {
-        soundFX.playError();
-        showToast(translateAllianceError(res.reason));
-        return;
-      }
-      if (Array.isArray(res.data.alliances)) {
-        setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-      }
-      const nextAlliance = res.data.alliance;
-      setState((p) => ({ ...p, pack: applyServerAllianceToPack(p.pack, nextAlliance) }));
-      soundFX.playGodConfirm();
-      triggerTelegramHaptic('success');
-      showToast('تم حفظ هوية وإعدادات السرب في قاعدة البيانات!');
-      return;
-    }
-    runCentralAction({
+    const receipt = runCentralAction({
       type: 'UPDATE_ALLIANCE_IDENTITY_LOCAL',
       packName: nextName,
       motto: nextMotto,
       emblemId,
       visibility,
     });
+    if (receipt.ok && latestStateRef.current.pack.allianceId) {
+      const p = latestStateRef.current.pack;
+      const nextDir = loadLocalAlliances().map((a) =>
+        a.id === p.allianceId
+          ? {
+              ...a,
+              packName: p.packName,
+              motto: p.motto ?? a.motto,
+              emblemId: p.emblemId ?? a.emblemId,
+              visibility: p.visibility ?? a.visibility,
+            }
+          : a
+      );
+      saveLocalAlliances(nextDir);
+      setAllianceDirectory(nextDir);
+    }
   };
 
-  const handleUpdateJoinConditions = async (joinConditions: AllianceJoinConditions) => {
-    const cur = latestStateRef.current;
-    if (cur.pack.allianceId) {
-      if (!(await ensureVerifiedSession())) {
-        soundFX.playError();
-        showToast('تعذر توثيق الجلسة لتحديث شروط الانضمام.');
-        return;
-      }
-      const res = await apiDispatchServerAction<{
-        alliance?: Record<string, unknown>;
-        alliances?: unknown[];
-      }>({
-        type: 'ALLIANCE_UPDATE_IDENTITY',
-        allianceId: cur.pack.allianceId,
-        joinConditions,
-      });
-      if (!res.ok || !res.data?.alliance) {
-        soundFX.playError();
-        showToast(translateAllianceError(res.reason));
-        return;
-      }
-      if (Array.isArray(res.data.alliances)) {
-        setAllianceDirectory(res.data.alliances as RealAllianceDirectoryItem[]);
-      }
-      const nextAlliance = res.data.alliance;
-      setState((p) => ({ ...p, pack: applyServerAllianceToPack(p.pack, nextAlliance) }));
-      soundFX.playGodConfirm();
-      showToast('تم حفظ شروط الانضمام الجديدة للسرب!');
-      return;
-    }
-    runCentralAction({
+  const handleUpdateJoinConditions = (joinConditions: AllianceJoinConditions) => {
+    const receipt = runCentralAction({
       type: 'UPDATE_JOIN_CONDITIONS_LOCAL',
       joinConditions,
     });
+    if (receipt.ok && latestStateRef.current.pack.allianceId) {
+      const p = latestStateRef.current.pack;
+      const nextDir = loadLocalAlliances().map((a) =>
+        a.id === p.allianceId && p.joinConditions ? { ...a, joinConditions: p.joinConditions } : a
+      );
+      saveLocalAlliances(nextDir);
+      setAllianceDirectory(nextDir);
+    }
   };
 
-  const handleRegenerateSecretCode = async () => {
+  const handleRegenerateSecretCode = () => {
     const cur = latestStateRef.current;
-    if (!cur.pack.allianceId) return;
-    if (!(await ensureVerifiedSession())) {
-      soundFX.playError();
-      showToast('تعذر توثيق الجلسة لتجديد رمز الدعوة.');
-      return;
-    }
-    const res = await apiDispatchServerAction<{
-      alliance?: Record<string, unknown>;
-      alliances?: unknown[];
-    }>({
-      type: 'ALLIANCE_UPDATE_IDENTITY',
-      allianceId: cur.pack.allianceId,
-      regenerateInviteCode: true,
+    if (!cur.pack.joined) return;
+    const newCode = `DRG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    commitState({
+      ...cur,
+      pack: {
+        ...cur.pack,
+        inviteCode: newCode,
+      },
     });
-    if (!res.ok || !res.data?.alliance) {
-      soundFX.playError();
-      showToast(translateAllianceError(res.reason));
-      return;
-    }
-    const nextAlliance = res.data.alliance;
-    setState((p) => ({ ...p, pack: applyServerAllianceToPack(p.pack, nextAlliance) }));
     soundFX.playGodConfirm();
     triggerTelegramHaptic('success');
-    const newCode = typeof nextAlliance.inviteCode === 'string' ? nextAlliance.inviteCode : '';
-    showToast(newCode ? `🔑 تم تجديد رمز الدعوة السري: ${newCode}` : 'تم تجديد رمز الدعوة السري!');
+    showToast(`🔑 تم تجديد رمز الدعوة السري: ${newCode}`);
   };
 
   const handleSendPackMessage = (text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    const cur = latestStateRef.current;
-    if (cur.pack.allianceId && getVerifiedSessionToken()) {
-      void apiDispatchServerAction<{ messages?: GameState['pack']['messages'] }>({
-        type: 'ALLIANCE_CHAT',
-        allianceId: cur.pack.allianceId,
-        text: clean,
-      }).then((res) => {
-        if (res.ok && Array.isArray(res.data?.messages)) {
-          const msgs = res.data.messages.slice(-35);
-          setState((p) => ({ ...p, pack: { ...p.pack, messages: msgs } }));
-        }
-      });
-    }
     runCentralAction({ type: 'APPEND_PACK_CHAT_LOCAL', text: clean }, { silentToast: true });
   };
+
+  const runAllianceSharedAction = useCallback(
+    (action: CentralGameAction, opts?: { silentToast?: boolean }) =>
+      runCentralAction(action, opts),
+    [runCentralAction]
+  );
 
   const handleDonateAlliance = (kind: AllianceDonationKind) => {
     const nowTs = Date.now();
@@ -1161,42 +1555,13 @@ export function useGameController() {
       kind,
       lastDonateAt: lastAllianceDonateAtRef.current,
     });
-    if (!receipt.ok) return;
-    lastAllianceDonateAtRef.current = nowTs;
-
-    const cur = latestStateRef.current;
-    if (getVerifiedSessionToken() && cur.pack.allianceId) {
-      const tierMeta =
-        ALLIANCE_DONATION_TIERS.find((t) => t.id === kind) ?? ALLIANCE_DONATION_TIERS[0];
-      const serverKind =
-        tierMeta.goldCost > 0
-          ? 'GOLD_OFFERING'
-          : tierMeta.energyCost >= 500
-            ? 'MED_ENERGY'
-            : 'SMALL_ENERGY';
-      const serverAmount = tierMeta.goldCost > 0 ? 10 : tierMeta.energyCost >= 500 ? 500 : 100;
-      void apiDispatchServerAction({
-        type: 'ALLIANCE_DONATE',
-        allianceId: cur.pack.allianceId,
-        kind: serverKind,
-        amount: serverAmount,
-      });
+    if (receipt.ok) {
+      lastAllianceDonateAtRef.current = nowTs;
     }
   };
 
   const handleAttackAllianceBoss = () => {
-    const cur = latestStateRef.current;
-    const totalPower = cur.ducks.reduce((acc, d) => acc + (d.powerRating ?? 100), 0);
-    const receipt = runCentralAction({ type: 'ATTACK_ALLIANCE_BOSS' });
-    if (receipt.ok && getVerifiedSessionToken()) {
-      void apiDispatchServerAction({
-        type: 'BATTLE_RESOLVE',
-        mode: 'ALLIANCE_BOSS',
-        rivalPower: cur.pack.bossMaxHp ?? 12500,
-        dragonIds: cur.ducks.map((d) => d.id),
-        clientClaimedPower: totalPower,
-      });
-    }
+    runCentralAction({ type: 'ATTACK_ALLIANCE_BOSS' });
   };
 
   const handleBattleResult = useCallback(
@@ -1209,17 +1574,6 @@ export function useGameController() {
       gold: number,
       rewardMedals = 0
     ) => {
-      const cur = latestStateRef.current;
-      const activeDragon = cur.ducks[cur.activeDuckIndex] ?? cur.ducks[0];
-      if (getVerifiedSessionToken()) {
-        void apiDispatchServerAction({
-          type: 'BATTLE_RESOLVE',
-          mode: 'ARENA',
-          rivalPower: Math.max(200, Math.round(rewardCorn * 3)),
-          dragonIds: activeDragon ? [activeDragon.id] : [],
-          clientClaimedPower: activeDragon?.powerRating ?? 100,
-        });
-      }
       runCentralAction(
         {
           type: 'BATTLE_RESULT',
@@ -1237,424 +1591,522 @@ export function useGameController() {
     [runCentralAction]
   );
 
-  // === REAL P2P DRAGON AUCTION HANDLERS (TELEGRAM-ONLY) ===
+  const resolvedAuctionMarkets = useMemo(
+    () => resolveLiveAuctionMarketSnapshots(auctionMarkets, liveAuctions),
+    [auctionMarkets, liveAuctions]
+  );
+
+  const resolveDragonAuctionQuote = useCallback(
+    (dragon: Duck | null): AutoDragonAuctionQuote =>
+      computeAutoDragonAuctionQuote(dragon, resolvedAuctionMarkets, liveAuctions),
+    [resolvedAuctionMarkets, liveAuctions]
+  );
+
+  const handleShareAuctionTelegram = useCallback((auction: DragonAuctionRecord) => {
+    const priceText = `${auction.currentCornPrice.toLocaleString()} corn`;
+    const text = `🔥 مزاد تنين أونلاين: ${auction.dragon.name} (${auction.rarity}) بسعر ${priceText} في ${auction.marketMode} Market!`;
+    const url = buildTelegramAuctionDeepLink();
+    shareViaTelegram(text, url);
+  }, []);
+
+  const handleShareMarketTelegram = useCallback(() => {
+    const text = `📈 تابع حركة سوق تنانين AMF اللحظية وتعرف على أسعار التنانين والمزادات النشطة!`;
+    const url = buildTelegramAuctionDeepLink();
+    shareViaTelegram(text, url);
+  }, []);
+
+  // === LOCAL DRAGON AUCTION HANDLERS (localStorage-only) ===
   const handleListDragonAuction = async (
     duckId: string,
-    startCorn: number,
-    buyNowStars: number,
-    durationMin: number
+    durationMin = 5
   ) => {
-    if (!getVerifiedSessionToken()) {
-      await verifyTelegramSession();
-    }
     const cur = latestStateRef.current;
     const dragon = cur.ducks.find((d) => d.id === duckId);
-    const unlockedCount = cur.ducks.filter((d, i) => !isDragonSlotLocked(d, cur.unlockedSlots) && (d.slotIndex ?? i) < cur.unlockedSlots).length;
+    const unlockedCount = cur.ducks.filter(
+      (d, i) => !isDragonSlotLocked(d, cur.unlockedSlots) && (d.slotIndex ?? i) < cur.unlockedSlots
+    ).length;
     if (!dragon || dragon.breedingEndsAt || isDragonSlotLocked(dragon, cur.unlockedSlots) || unlockedCount <= 1) {
       soundFX.playError();
       showToast('التنين غير متاح للمزاد (تأكد من وجود تنين مفتوح آخر وعدم انشغاله بالتزاوج).');
       return;
     }
-    const val = calculateDragonUpgradeInvestmentAndPrice(dragon);
-    const safeStart = Math.max(val.minStart, Math.min(val.maxStart, Math.round(startCorn)));
-    const safeStars = Math.max(val.minStars, Math.min(val.maxStars, Math.round(buyNowStars)));
-    const listingFee = Math.min(cur.corn, calculateAuctionListingFee(safeStart));
+    if (!isAllowedAuctionRarity(dragon.rarity)) {
+      soundFX.playError();
+      showToast(AUCTION_FORBIDDEN_RARITY_MESSAGE);
+      return;
+    }
 
-    try {
-      await runPlayerSyncNow();
-      const res = await apiDispatchServerAction<{
-        auction?: DragonAuctionRecord;
-        listingFee?: number;
-        auctions?: DragonAuctionRecord[];
-      }>({
-        type: 'AUCTION_LIST',
-        dragon: {
-          id: dragon.id,
-          name: dragon.name,
-          skin: dragon.skin,
-          rarity: dragon.rarity,
-          level: dragon.level,
-          customLevel: dragon.customLevel ?? 0,
-          skillLevel: dragon.skillLevel ?? 1,
-          trainingLevel: dragon.trainingLevel ?? 0,
-          gear: dragon.gear ?? 'none',
-          aura: dragon.aura ?? 'auto',
-          sizeTier: resolveDragonSize(dragon),
-          powerRating: dragon.powerRating,
-        },
-        startCornPrice: safeStart,
-        buyNowStars: safeStars,
-        durationMinutes: durationMin,
-      });
+    const activeCount = liveAuctionsRef.current.filter(
+      (a) => a.sellerUid === effectiveCurrentUid && (a.status === 'ACTIVE' || a.status === 'QUEUED')
+    ).length;
+    if (activeCount >= 5) {
+      soundFX.playError();
+      showToast('الحد الأقصى 5 مزادات نشطة بنفس الوقت.');
+      return;
+    }
 
-      if (!res.ok || !res.data?.auction) {
+    const nowMs = Date.now();
+    const quote = computeAutoDragonAuctionQuote(dragon, auctionMarketsRef.current, liveAuctionsRef.current);
+    const auctionId = `auc_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newAuction: DragonAuctionRecord = {
+      id: auctionId,
+      sellerUid: effectiveCurrentUid,
+      sellerName: cur.username,
+      dragon: {
+        id: dragon.id,
+        name: dragon.name,
+        skin: dragon.skin,
+        rarity: dragon.rarity,
+        level: dragon.level,
+        customLevel: dragon.customLevel ?? 0,
+        sizeTier: resolveDragonSize(dragon),
+        gear: dragon.gear ?? 'none',
+        aura: dragon.aura ?? 'auto',
+        skillLevel: dragon.skillLevel ?? 1,
+        trainingLevel: dragon.trainingLevel ?? 0,
+        powerRating: dragon.powerRating,
+      },
+      rarity: dragon.rarity,
+      marketKey: quote.marketKey,
+      marketMode: quote.marketMode,
+      queueSeq: nowMs,
+      queuePosition: quote.queuePosition,
+      commissionRate: 0.2,
+      startCornPrice: quote.startCornPrice,
+      currentCornPrice: quote.startCornPrice,
+      startStarsPrice: quote.startStarsPrice,
+      currentStarsPrice: quote.startStarsPrice,
+      buyNowCorn: quote.buyNowCorn,
+      buyNowStars: quote.buyNowStars,
+      highestBidderUid: '',
+      highestBidderName: '',
+      bidCount: 0,
+      status: quote.queuePosition > 1 ? 'QUEUED' : 'ACTIVE',
+      winnerUid: '',
+      settlementType: 'NONE',
+      sellerClaimed: false,
+      buyerClaimed: false,
+      endsAtMs: nowMs + Math.max(1, durationMin) * 60 * 1000,
+      createdAtMs: nowMs,
+    };
+
+    const nextAuctions = normalizeDragonAuctionRecords(
+      [newAuction, ...liveAuctionsRef.current],
+      auctionMarketsRef.current
+    );
+    setLiveAuctions(nextAuctions);
+    saveLocalAuctions(nextAuctions);
+    saveLocalAuctionMarkets(auctionMarketsRef.current);
+
+    const remainingDucks = normalizeDragonSlots(
+      cur.ducks.filter((d) => d.id !== duckId),
+      cur.unlockedSlots
+    );
+    const safeIdx = Math.min(cur.activeDuckIndex, Math.max(0, remainingDucks.length - 1));
+    const nextState: GameState = {
+      ...cur,
+      ducks: remainingDucks,
+      activeDuckIndex: isDragonSlotLocked(remainingDucks[safeIdx], cur.unlockedSlots)
+        ? getFirstUnlockedDragonIndex(remainingDucks, cur.unlockedSlots)
+        : safeIdx,
+    };
+    commitState(nextState);
+    flushSaveNow(nextState);
+    soundFX.playGodConfirm();
+    triggerTelegramHaptic('success');
+    showToast(
+      newAuction.status === 'QUEUED'
+        ? `تم إدراج ${dragon.name} في طابور الانتظار (#${newAuction.queuePosition ?? 2})`
+        : `تم عرض ${dragon.name} في المزاد المحلي!`
+    );
+  };
+
+  const handleBidLiveAuction = async (
+    auctionId: string,
+    currency: 'STARS' | 'CORN' = 'STARS'
+  ) => {
+    const auc = liveAuctionsRef.current.find((a) => a.id === auctionId);
+    if (!auc || auc.sellerUid === effectiveCurrentUid) return;
+    if (auc.status === 'QUEUED') {
+      soundFX.playError();
+      showToast('التنين ما زال في طابور الانتظار ويُعرض حسب الأسبقية.');
+      return;
+    }
+
+    const cur = latestStateRef.current;
+    const mSpec = AUCTION_MARKET_SPECS[resolveAuctionMarketKey(auc.rarity)];
+    if (currency === 'CORN') {
+      const bidPrice = auc.currentCornPrice;
+      if (cur.corn < bidPrice) {
         soundFX.playError();
-        showToast(
-          res.reason === 'MAX_ACTIVE_AUCTIONS_5'
-            ? 'الحد الأقصى 5 مزادات نشطة بنفس الوقت.'
-            : 'فشل نشر المزاد، حاول مجدداً.'
-        );
+        showToast(`تحتاج ${bidPrice.toLocaleString()}⚡ للمزايدة!`);
         return;
       }
-
-      const feePaid = res.data.listingFee ?? listingFee;
-      const latest = latestStateRef.current;
-      const remainingDucks = normalizeDragonSlots(
-        latest.ducks.filter((d) => d.id !== duckId),
-        latest.unlockedSlots
+      const nextCorn = Math.round(bidPrice * (1 + mSpec.tenMinRate));
+      const updated = liveAuctionsRef.current.map((a) =>
+        a.id === auctionId
+          ? {
+              ...a,
+              currentCornPrice: nextCorn,
+              highestBidderUid: effectiveCurrentUid,
+              highestBidderName: cur.username,
+              highestBidPaidCorn: bidPrice,
+              lastBidCurrency: 'CORN' as const,
+              bidCount: a.bidCount + 1,
+            }
+          : a
       );
-      const safeIdx = Math.min(latest.activeDuckIndex, Math.max(0, remainingDucks.length - 1));
+      setLiveAuctions(updated);
+      saveLocalAuctions(updated);
       const nextState: GameState = {
-        ...latest,
-        corn: Math.max(0, latest.corn - feePaid),
-        treasury: withBurnedEnergy(latest.treasury, feePaid),
-        ducks: remainingDucks,
-        activeDuckIndex: isDragonSlotLocked(remainingDucks[safeIdx], latest.unlockedSlots)
-          ? getFirstUnlockedDragonIndex(remainingDucks, latest.unlockedSlots)
-          : safeIdx,
+        ...cur,
+        corn: Math.max(0, cur.corn - bidPrice),
+        activeEscrowBids: [
+          ...(cur.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
+          { auctionId, amount: bidPrice, currency: 'CORN', placedAt: Date.now() },
+        ],
+        followedAuctionIds: cur.followedAuctionIds?.includes(auctionId)
+          ? cur.followedAuctionIds
+          : [...(cur.followedAuctionIds ?? []), auctionId].slice(-50),
       };
       commitState(nextState);
       flushSaveNow(nextState);
-      if (Array.isArray(res.data.auctions)) {
-        setLiveAuctions(res.data.auctions);
-      } else {
-        setLiveAuctions((prev) => [res.data!.auction!, ...prev]);
-      }
-      soundFX.playGodConfirm();
-      triggerTelegramHaptic('success');
-      showToast(
-        res.receipt?.message ||
-          `تم طرح ${dragon.name} في المزاد الأونلاين! (رسوم حرق ${feePaid.toLocaleString()}⚡)`
-      );
-    } catch {
-      soundFX.playError();
-      showToast('فشل نشر المزاد، حاول مجدداً.');
-    }
-  };
-
-  const handleBidLiveAuction = async (auctionId: string) => {
-    if (!getVerifiedSessionToken()) {
-      await verifyTelegramSession();
-    }
-    const auc = liveAuctions.find((a) => a.id === auctionId);
-    if (!auc || (effectiveCurrentUid && auc.sellerUid === effectiveCurrentUid)) return;
-    const minBid = auc.currentCornPrice;
-    if (latestStateRef.current.corn < minBid) {
-      soundFX.playError();
-      showToast(`تحتاج ${minBid.toLocaleString()}⚡ للمزايدة!`);
-      return;
-    }
-
-    try {
-      const res = await apiDispatchServerAction<{
-        acceptedPrice?: number;
-        auctions?: DragonAuctionRecord[];
-      }>({
-        type: 'AUCTION_ACTION',
-        auctionId,
-        operation: 'BID',
-      });
-      if (!res.ok) {
-        soundFX.playError();
-        showToast('تم تخطي السعر أو انتهى المزاد!');
-        return;
-      }
-      const acceptedPrice = Number(res.data?.acceptedPrice ?? minBid);
-      if (Array.isArray(res.data?.auctions)) {
-        setLiveAuctions(res.data.auctions);
-      }
-      setState((prev) => ({
-        ...prev,
-        corn: Math.max(0, prev.corn - acceptedPrice),
-        activeEscrowBids: [
-          ...(prev.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
-          { auctionId, amount: acceptedPrice, placedAt: Date.now() },
-        ],
-      }));
       soundFX.playTapFeed();
-      triggerTelegramHaptic('medium');
-      showToast(res.receipt?.message || `عرضك ${acceptedPrice.toLocaleString()}⚡ أصبح الأعلى الآن!`);
-    } catch {
-      soundFX.playError();
-      showToast('تم تخطي السعر أو انتهى المزاد!');
+      showToast(`عرضك ${bidPrice.toLocaleString()}⚡ أصبح الأعلى الآن!`);
+    } else {
+      const bidPrice = auc.currentStarsPrice || mSpec.minStars;
+      if (cur.stars < bidPrice) {
+        soundFX.playError();
+        showToast(`تحتاج ${bidPrice.toLocaleString()} ★ للمزايدة!`);
+        return;
+      }
+      const nextStars = Math.max(bidPrice + 1, Math.round(bidPrice * (1 + mSpec.tenMinRate)));
+      const updated = liveAuctionsRef.current.map((a) =>
+        a.id === auctionId
+          ? {
+              ...a,
+              currentStarsPrice: nextStars,
+              highestBidderUid: effectiveCurrentUid,
+              highestBidderName: cur.username,
+              highestBidPaidStars: bidPrice,
+              lastBidCurrency: 'STARS' as const,
+              bidCount: a.bidCount + 1,
+            }
+          : a
+      );
+      setLiveAuctions(updated);
+      saveLocalAuctions(updated);
+      const nextState: GameState = {
+        ...cur,
+        stars: Math.max(0, cur.stars - bidPrice),
+        activeEscrowBids: [
+          ...(cur.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
+          { auctionId, amount: bidPrice, currency: 'STARS', placedAt: Date.now() },
+        ],
+        followedAuctionIds: cur.followedAuctionIds?.includes(auctionId)
+          ? cur.followedAuctionIds
+          : [...(cur.followedAuctionIds ?? []), auctionId].slice(-50),
+      };
+      commitState(nextState);
+      flushSaveNow(nextState);
+      soundFX.playTapFeed();
+      showToast(`عرضك ${bidPrice.toLocaleString()} ★ أصبح الأعلى الآن!`);
     }
   };
 
-  const handleBuyNowLiveAuction = async (auctionId: string) => {
-    if (!getVerifiedSessionToken()) {
-      await verifyTelegramSession();
-    }
-    const auc = liveAuctions.find((a) => a.id === auctionId);
-    if (!auc || (effectiveCurrentUid && auc.sellerUid === effectiveCurrentUid)) return;
-    if (latestStateRef.current.stars < auc.buyNowStars) {
-      soundFX.playError();
-      showToast(`تحتاج ${auc.buyNowStars} ★ للشراء الفوري!`);
-      return;
-    }
-    try {
-      const res = await apiDispatchServerAction<{ auctions?: DragonAuctionRecord[] }>({
-        type: 'AUCTION_ACTION',
-        auctionId,
-        operation: 'BUY_NOW',
-      });
-      if (!res.ok) {
+  const handleBuyNowLiveAuction = async (auctionId: string, currency: 'STARS' | 'CORN' = 'STARS') => {
+    const auc = liveAuctionsRef.current.find((a) => a.id === auctionId);
+    if (!auc || auc.sellerUid === effectiveCurrentUid || auc.status !== 'ACTIVE') return;
+
+    const cur = latestStateRef.current;
+    const buyCornPrice = auc.buyNowCorn ?? Math.round(auc.currentCornPrice * 1.04);
+    if (currency === 'CORN') {
+      if (cur.corn < buyCornPrice) {
         soundFX.playError();
-        showToast('لم يعد المزاد متاحاً للشراء.');
+        showToast(`تحتاج ${buyCornPrice.toLocaleString()} ⚡ للشراء الفوري!`);
         return;
       }
-      if (Array.isArray(res.data?.auctions)) {
-        setLiveAuctions(res.data.auctions);
-      }
-      const sz = auc.dragon.sizeTier ?? 'NORMAL';
-      const lv = Math.max(1, Math.min(5, auc.dragon.level));
-      const reqFeeds = getLevelRequiredFeeds(lv);
-      const wonDragon: Duck = {
-        id: `dragon_p2p_${Date.now()}`,
-        name: auc.dragon.name,
-        skin: auc.dragon.skin,
-        rarity: auc.rarity,
-        level: lv,
-        maxLevel: 5,
-        customLevel: auc.dragon.customLevel ?? 0,
-        dmd: 0,
-        dmdStored: 0,
-        slotIndex: null,
-        feedCost: getFeedCost(lv, auc.rarity, getPlayerTier(latestStateRef.current), 0, {
-          sizeTier: sz,
-          xl: sz !== 'NORMAL',
-        }),
-        feedsProgress: lv >= 5 ? reqFeeds : 0,
-        feedsRequired: reqFeeds,
-        feedClicksSinceReset: 0,
-        costResetEndsAt: null,
-        levelFeedsCompleted: lv >= 5,
-        breedingEndsAt: null,
-        breedingNextLevel: null,
-        lastBreedingEggAt: null,
-        staked: false,
-        stakeRatePerHour: 0,
-        xl: sz !== 'NORMAL',
-        sizeTier: sz,
-        gear: auc.dragon.gear,
-        aura: auc.dragon.aura,
-        skillLevel: auc.dragon.skillLevel ?? 1,
-        trainingLevel: auc.dragon.trainingLevel ?? 0,
-        powerRating: auc.dragon.powerRating ?? RARITY_STYLE[auc.rarity].basePower + lv * 25,
-        unlockedAt: Date.now(),
-      };
-      setState((prev) => {
-        const escrowMatch = (prev.activeEscrowBids ?? []).find((e) => e.auctionId === auctionId);
-        const refundAmt = escrowMatch?.amount ?? 0;
-        return {
-          ...prev,
-          corn: prev.corn + refundAmt,
-          stars: Math.max(0, prev.stars - auc.buyNowStars),
-          treasury: withBurnedStars(prev.treasury, auc.buyNowStars),
-          activeEscrowBids: (prev.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
-          ducks: normalizeDragonSlots([...prev.ducks, wonDragon], prev.unlockedSlots),
-        };
-      });
-      soundFX.playVictory();
-      triggerTelegramHaptic('success');
-      showToast(res.receipt?.message || `مبروك! اشتريت ${auc.dragon.name} فوراً وأُضيف لمجموعتك 🐉`);
-    } catch {
+    } else if (cur.stars < auc.buyNowStars) {
       soundFX.playError();
-      showToast('لم يعد المزاد متاحاً للشراء.');
+      showToast(`تحتاج ${auc.buyNowStars.toLocaleString()} ★ للشراء الفوري!`);
+      return;
     }
+
+    const updated = liveAuctionsRef.current.map((a) =>
+      a.id === auctionId
+        ? {
+            ...a,
+            status: 'SOLD' as const,
+            winnerUid: effectiveCurrentUid,
+            settlementType: currency === 'CORN' ? ('BUY_NOW_CORN' as const) : ('BUY_NOW' as const),
+            buyerClaimed: true,
+            highestBidderUid: effectiveCurrentUid,
+            highestBidderName: cur.username,
+          }
+        : a
+    );
+    const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
+    setLiveAuctions(normalized);
+    saveLocalAuctions(normalized);
+
+    const sz = auc.dragon.sizeTier ?? 'NORMAL';
+    const lv = Math.max(1, Math.min(5, auc.dragon.level));
+    const reqFeeds = getLevelRequiredFeeds(lv);
+    const wonDragon: Duck = {
+      id: `dragon_p2p_${Date.now()}`,
+      name: auc.dragon.name,
+      skin: auc.dragon.skin,
+      rarity: auc.rarity,
+      level: lv,
+      maxLevel: 5,
+      customLevel: auc.dragon.customLevel ?? 0,
+      dmd: 0,
+      dmdStored: 0,
+      slotIndex: null,
+      feedCost: getFeedCost(lv, auc.rarity, getPlayerTier(cur), 0, {
+        sizeTier: sz,
+        xl: sz !== 'NORMAL',
+      }),
+      feedsProgress: lv >= 5 ? reqFeeds : 0,
+      feedsRequired: reqFeeds,
+      feedClicksSinceReset: 0,
+      costResetEndsAt: null,
+      levelFeedsCompleted: lv >= 5,
+      breedingEndsAt: null,
+      breedingNextLevel: null,
+      lastBreedingEggAt: null,
+      staked: false,
+      stakeRatePerHour: 0,
+      xl: sz !== 'NORMAL',
+      sizeTier: sz,
+      gear: auc.dragon.gear,
+      aura: auc.dragon.aura,
+      skillLevel: auc.dragon.skillLevel ?? 1,
+      trainingLevel: auc.dragon.trainingLevel ?? 0,
+      powerRating: auc.dragon.powerRating ?? RARITY_STYLE[auc.rarity].basePower + lv * 25,
+      unlockedAt: Date.now(),
+    };
+    const escrowMatch = (cur.activeEscrowBids ?? []).find((e) => e.auctionId === auctionId);
+    const refundAmt = escrowMatch?.amount ?? 0;
+    const nextState: GameState = {
+      ...cur,
+      corn:
+        currency === 'CORN'
+          ? Math.max(0, cur.corn + refundAmt - buyCornPrice)
+          : cur.corn + refundAmt,
+      stars: currency === 'STARS' ? Math.max(0, cur.stars - auc.buyNowStars) : cur.stars,
+      treasury:
+        currency === 'CORN'
+          ? withBurnedEnergy(cur.treasury, buyCornPrice)
+          : withBurnedStars(cur.treasury, auc.buyNowStars),
+      activeEscrowBids: (cur.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
+      ducks: normalizeDragonSlots([...cur.ducks, wonDragon], cur.unlockedSlots),
+    };
+    commitState(nextState);
+    flushSaveNow(nextState);
+    soundFX.playVictory();
+    triggerTelegramHaptic('success');
+    showToast(`مبروك! اشتريت ${auc.dragon.name} فوراً وأُضيف لمجموعتك 🐉`);
   };
 
   const handleCancelLiveAuction = async (auctionId: string) => {
-    if (!getVerifiedSessionToken()) {
-      await verifyTelegramSession();
-    }
-    const auc = liveAuctions.find((a) => a.id === auctionId);
-    if (!auc || (effectiveCurrentUid && auc.sellerUid !== effectiveCurrentUid)) return;
-    try {
-      const res = await apiDispatchServerAction<{ auctions?: DragonAuctionRecord[] }>({
-        type: 'AUCTION_ACTION',
-        auctionId,
-        operation: 'CANCEL',
-      });
-      if (!res.ok) {
-        soundFX.playError();
-        showToast('لا يمكن إلغاء المزاد بعد وجود مزايدات.');
-        return;
-      }
-      if (Array.isArray(res.data?.auctions)) {
-        setLiveAuctions(res.data.auctions);
-      }
-      const sz = auc.dragon.sizeTier ?? 'NORMAL';
-      const lv = Math.max(1, Math.min(5, auc.dragon.level));
-      const reqFeeds = getLevelRequiredFeeds(lv);
-      const returnedDragon: Duck = {
-        id: auc.dragon.id || `dragon_ret_${Date.now()}`,
-        name: auc.dragon.name,
-        skin: auc.dragon.skin,
-        rarity: auc.rarity,
-        level: lv,
-        maxLevel: 5,
-        customLevel: auc.dragon.customLevel ?? 0,
-        dmd: 0,
-        dmdStored: 0,
-        slotIndex: null,
-        feedCost: getFeedCost(lv, auc.rarity, getPlayerTier(latestStateRef.current), 0, {
-          sizeTier: sz,
-          xl: sz !== 'NORMAL',
-        }),
-        feedsProgress: 0,
-        feedsRequired: reqFeeds,
-        feedClicksSinceReset: 0,
-        costResetEndsAt: null,
-        levelFeedsCompleted: false,
-        breedingEndsAt: null,
-        breedingNextLevel: null,
-        lastBreedingEggAt: null,
-        staked: false,
-        stakeRatePerHour: 0,
-        xl: sz !== 'NORMAL',
-        sizeTier: sz,
-        gear: auc.dragon.gear,
-        aura: auc.dragon.aura,
-        skillLevel: auc.dragon.skillLevel ?? 1,
-        trainingLevel: auc.dragon.trainingLevel ?? 0,
-        powerRating: auc.dragon.powerRating ?? RARITY_STYLE[auc.rarity].basePower + lv * 25,
-        unlockedAt: Date.now(),
-      };
-      setState((prev) => ({
-        ...prev,
-        ducks: normalizeDragonSlots([...prev.ducks, returnedDragon], prev.unlockedSlots),
-      }));
-      soundFX.playTabSwitch();
-      showToast(res.receipt?.message || `تم إلغاء المزاد واسترجاع ${auc.dragon.name} إلى قائمتك.`);
-    } catch {
+    const auc = liveAuctionsRef.current.find((a) => a.id === auctionId);
+    if (!auc || auc.sellerUid !== effectiveCurrentUid || auc.bidCount > 0) {
       soundFX.playError();
       showToast('لا يمكن إلغاء المزاد بعد وجود مزايدات.');
+      return;
     }
+    const updated = liveAuctionsRef.current.filter((a) => a.id !== auctionId);
+    const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
+    setLiveAuctions(normalized);
+    saveLocalAuctions(normalized);
+
+    const returnedId = auc.dragon.id || `dragon_ret_${Date.now()}`;
+    const latest = latestStateRef.current;
+    const sz = auc.dragon.sizeTier ?? 'NORMAL';
+    const lv = Math.max(1, Math.min(5, auc.dragon.level));
+    const reqFeeds = getLevelRequiredFeeds(lv);
+    const returnedDragon: Duck = {
+      id: returnedId,
+      name: auc.dragon.name,
+      skin: auc.dragon.skin,
+      rarity: auc.rarity,
+      level: lv,
+      maxLevel: 5,
+      customLevel: auc.dragon.customLevel ?? 0,
+      dmd: 0,
+      dmdStored: 0,
+      slotIndex: null,
+      feedCost: getFeedCost(lv, auc.rarity, getPlayerTier(latest), 0, {
+        sizeTier: sz,
+        xl: sz !== 'NORMAL',
+      }),
+      feedsProgress: 0,
+      feedsRequired: reqFeeds,
+      feedClicksSinceReset: 0,
+      costResetEndsAt: null,
+      levelFeedsCompleted: false,
+      breedingEndsAt: null,
+      breedingNextLevel: null,
+      lastBreedingEggAt: null,
+      staked: false,
+      stakeRatePerHour: 0,
+      xl: sz !== 'NORMAL',
+      sizeTier: sz,
+      gear: auc.dragon.gear,
+      aura: auc.dragon.aura,
+      skillLevel: auc.dragon.skillLevel ?? 1,
+      trainingLevel: auc.dragon.trainingLevel ?? 0,
+      powerRating: auc.dragon.powerRating ?? RARITY_STYLE[auc.rarity].basePower + lv * 25,
+      unlockedAt: Date.now(),
+    };
+    const nextDucks = latest.ducks.some((d) => d.id === returnedId)
+      ? normalizeDragonSlots(latest.ducks, latest.unlockedSlots)
+      : normalizeDragonSlots([...latest.ducks, returnedDragon], latest.unlockedSlots);
+    const retIdx = nextDucks.findIndex((d) => d.id === returnedId);
+    const nextState: GameState = {
+      ...latest,
+      ducks: nextDucks,
+      activeDuckIndex:
+        retIdx >= 0 && !isDragonSlotLocked(nextDucks[retIdx], latest.unlockedSlots)
+          ? retIdx
+          : latest.activeDuckIndex,
+    };
+    commitState(nextState);
+    flushSaveNow(nextState);
+    soundFX.playTabSwitch();
+    triggerTelegramHaptic('success');
+    showToast(`تم استرجاع ${auc.dragon.name} إلى قائمة التنانين في حسابك.`);
   };
 
   const handleClaimBuyerAuction = async (auctionId: string) => {
-    if (!getVerifiedSessionToken()) {
-      await verifyTelegramSession();
-    }
-    const auc = liveAuctions.find((a) => a.id === auctionId);
+    const auc = liveAuctionsRef.current.find((a) => a.id === auctionId);
     if (!auc) return;
-    try {
-      const res = await apiDispatchServerAction<{ auctions?: DragonAuctionRecord[] }>({
-        type: 'AUCTION_ACTION',
-        auctionId,
-        operation: 'CLAIM_BUYER',
-      });
-      if (!res.ok) {
-        soundFX.playError();
-        showToast('تعذر استلام التنين الآن.');
-        return;
-      }
-      if (Array.isArray(res.data?.auctions)) {
-        setLiveAuctions(res.data.auctions);
-      }
-      const sz = auc.dragon.sizeTier ?? 'NORMAL';
-      const lv = Math.max(1, Math.min(5, auc.dragon.level));
-      const reqFeeds = getLevelRequiredFeeds(lv);
-      const wonDragon: Duck = {
-        id: `dragon_won_p2p_${Date.now()}`,
-        name: auc.dragon.name,
-        skin: auc.dragon.skin,
-        rarity: auc.rarity,
-        level: lv,
-        maxLevel: 5,
-        customLevel: auc.dragon.customLevel ?? 0,
-        dmd: 0,
-        dmdStored: 0,
-        slotIndex: null,
-        feedCost: getFeedCost(lv, auc.rarity, getPlayerTier(latestStateRef.current), 0, {
-          sizeTier: sz,
-          xl: sz !== 'NORMAL',
-        }),
-        feedsProgress: lv >= 5 ? reqFeeds : 0,
-        feedsRequired: reqFeeds,
-        feedClicksSinceReset: 0,
-        costResetEndsAt: null,
-        levelFeedsCompleted: lv >= 5,
-        breedingEndsAt: null,
-        breedingNextLevel: null,
-        lastBreedingEggAt: null,
-        staked: false,
-        stakeRatePerHour: 0,
-        xl: sz !== 'NORMAL',
+    const updated = liveAuctionsRef.current.map((a) =>
+      a.id === auctionId
+        ? { ...a, buyerClaimed: true, status: a.sellerClaimed ? ('CLAIMED' as const) : ('SOLD' as const) }
+        : a
+    );
+    const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
+    prevAuctionsMapRef.current = new Map(normalized.map((a) => [a.id, a]));
+    setLiveAuctions(normalized);
+    saveLocalAuctions(normalized);
+
+    const wonDragonId = auc.dragon.id || `dragon_won_p2p_${Date.now()}`;
+    const latest = latestStateRef.current;
+    const sz = auc.dragon.sizeTier ?? 'NORMAL';
+    const lv = Math.max(1, Math.min(5, auc.dragon.level));
+    const reqFeeds = getLevelRequiredFeeds(lv);
+    const wonDragon: Duck = {
+      id: wonDragonId,
+      name: auc.dragon.name,
+      skin: auc.dragon.skin,
+      rarity: auc.rarity,
+      level: lv,
+      maxLevel: 5,
+      customLevel: auc.dragon.customLevel ?? 0,
+      dmd: 0,
+      dmdStored: 0,
+      slotIndex: null,
+      feedCost: getFeedCost(lv, auc.rarity, getPlayerTier(latest), 0, {
         sizeTier: sz,
-        gear: auc.dragon.gear,
-        aura: auc.dragon.aura,
-        skillLevel: auc.dragon.skillLevel ?? 1,
-        trainingLevel: auc.dragon.trainingLevel ?? 0,
-        powerRating: auc.dragon.powerRating ?? RARITY_STYLE[auc.rarity].basePower + lv * 25,
-        unlockedAt: Date.now(),
-      };
-      setState((prev) => ({
-        ...prev,
-        activeEscrowBids: (prev.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
-        ducks: normalizeDragonSlots([...prev.ducks, wonDragon], prev.unlockedSlots),
-      }));
-      soundFX.playVictory();
-      showToast(res.receipt?.message || `استلمت ${auc.dragon.name} بنجاح من المزاد! 🐉`);
-    } catch {
-      soundFX.playError();
-      showToast('تعذر استلام التنين الآن.');
-    }
+        xl: sz !== 'NORMAL',
+      }),
+      feedsProgress: lv >= 5 ? reqFeeds : 0,
+      feedsRequired: reqFeeds,
+      feedClicksSinceReset: 0,
+      costResetEndsAt: null,
+      levelFeedsCompleted: lv >= 5,
+      breedingEndsAt: null,
+      breedingNextLevel: null,
+      lastBreedingEggAt: null,
+      staked: false,
+      stakeRatePerHour: 0,
+      xl: sz !== 'NORMAL',
+      sizeTier: sz,
+      gear: auc.dragon.gear,
+      aura: auc.dragon.aura,
+      skillLevel: auc.dragon.skillLevel ?? 1,
+      trainingLevel: auc.dragon.trainingLevel ?? 0,
+      powerRating: auc.dragon.powerRating ?? RARITY_STYLE[auc.rarity].basePower + lv * 25,
+      unlockedAt: Date.now(),
+    };
+    const nextDucks = latest.ducks.some((d) => d.id === wonDragonId)
+      ? normalizeDragonSlots(latest.ducks, latest.unlockedSlots)
+      : normalizeDragonSlots([...latest.ducks, wonDragon], latest.unlockedSlots);
+    const wonIdx = nextDucks.findIndex((d) => d.id === wonDragonId);
+    const nextState: GameState = {
+      ...latest,
+      activeEscrowBids: (latest.activeEscrowBids ?? []).filter((e) => e.auctionId !== auctionId),
+      ducks: nextDucks,
+      activeDuckIndex:
+        wonIdx >= 0 && !isDragonSlotLocked(nextDucks[wonIdx], latest.unlockedSlots)
+          ? wonIdx
+          : latest.activeDuckIndex,
+    };
+    commitState(nextState);
+    flushSaveNow(nextState);
+    soundFX.playVictory();
+    triggerTelegramHaptic('success');
+    showToast(`تمت الموافقة وإضافة ${auc.dragon.name} إلى حسابك! 🐉`);
   };
 
   const handleClaimSellerAuction = async (auctionId: string) => {
-    if (!getVerifiedSessionToken()) {
-      await verifyTelegramSession();
-    }
-    try {
-      const res = await apiDispatchServerAction<{
-        auctions?: DragonAuctionRecord[];
-        settlementType?: string;
-        netStars?: number;
-        netCorn?: number;
-        taxBurned?: number;
-      }>({
-        type: 'AUCTION_ACTION',
-        auctionId,
-        operation: 'CLAIM_SELLER',
-      });
-      if (!res.ok) {
-        soundFX.playError();
-        showToast('تعذر تحصيل العوائد حالياً.');
-        return;
-      }
-      if (Array.isArray(res.data?.auctions)) {
-        setLiveAuctions(res.data.auctions);
-      }
-      if (res.data?.settlementType === 'BUY_NOW') {
-        const netStars = Number(res.data.netStars ?? 0);
-        setState((prev) => ({
-          ...prev,
-          stars: prev.stars + netStars,
-          treasury: withEarnedStars(prev.treasury, netStars),
-        }));
-        soundFX.playChestOpen();
-        showToast(res.receipt?.message || `تم تحصيل +${netStars} ★ من بيع تنينك فوراً!`);
-      } else {
-        const netCorn = Number(res.data?.netCorn ?? 0);
-        const taxBurned = Number(res.data?.taxBurned ?? 0);
-        setState((prev) => {
-          const grant = withEarnedEnergy(prev, netCorn, true);
-          return {
-            ...prev,
-            corn: grant.corn,
-            treasury: withBurnedEnergy(grant.treasury, taxBurned),
-          };
-        });
-        soundFX.playChestOpen();
-        showToast(
-          res.receipt?.message ||
-            `تم تحصيل صافي +${netCorn.toLocaleString()}⚡ (حرق ضريبة 8%: ${taxBurned.toLocaleString()}⚡)`
-        );
-      }
-    } catch {
-      soundFX.playError();
-      showToast('تعذر تحصيل العوائد حالياً.');
+    const auc = liveAuctionsRef.current.find((a) => a.id === auctionId);
+    if (!auc || auc.sellerClaimed) return;
+    const isBuyNowStars = auc.settlementType === 'BUY_NOW';
+    const isStarBidWin =
+      !isBuyNowStars && auc.settlementType !== 'BUY_NOW_CORN' && Boolean(auc.highestBidPaidStars);
+    const grossStars = isBuyNowStars
+      ? auc.buyNowStars
+      : isStarBidWin
+        ? Number(auc.highestBidPaidStars || 0)
+        : 0;
+    const grossCorn =
+      grossStars > 0
+        ? 0
+        : auc.highestBidPaidCorn && auc.highestBidPaidCorn > 0
+          ? auc.highestBidPaidCorn
+          : auc.settlementType === 'BUY_NOW_CORN'
+            ? (auc.buyNowCorn ?? auc.currentCornPrice)
+            : auc.currentCornPrice;
+
+    const updated = liveAuctionsRef.current.map((a) =>
+      a.id === auctionId
+        ? { ...a, sellerClaimed: true, status: a.buyerClaimed ? ('CLAIMED' as const) : ('SOLD' as const) }
+        : a
+    );
+    const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
+    prevAuctionsMapRef.current = new Map(normalized.map((a) => [a.id, a]));
+    setLiveAuctions(normalized);
+    saveLocalAuctions(normalized);
+
+    const latest = latestStateRef.current;
+    if (grossStars > 0) {
+      const { net, taxBurned } = calculateAuctionNetProceeds(grossStars);
+      const nextState: GameState = {
+        ...latest,
+        stars: latest.stars + net,
+        treasury: withEarnedStars(latest.treasury, net),
+      };
+      commitState(nextState);
+      flushSaveNow(nextState);
+      soundFX.playChestOpen();
+      triggerTelegramHaptic('success');
+      showToast(`تمت إضافة صافي +${net.toLocaleString()} ★ لحسابك (عمولة 20%: ${taxBurned.toLocaleString()} ★)`);
+    } else {
+      const { net, taxBurned } = calculateAuctionNetProceeds(grossCorn);
+      const grant = withEarnedEnergy(latest, net, true);
+      const nextState: GameState = {
+        ...latest,
+        corn: grant.corn,
+        treasury: withBurnedEnergy(grant.treasury, taxBurned),
+      };
+      commitState(nextState);
+      flushSaveNow(nextState);
+      soundFX.playChestOpen();
+      triggerTelegramHaptic('success');
+      showToast(`تمت إضافة صافي +${net.toLocaleString()}⚡ لحسابك (عمولة 20%: ${taxBurned.toLocaleString()}⚡)`);
     }
   };
 
@@ -1733,6 +2185,283 @@ export function useGameController() {
     }
   }, [runCentralAction]);
 
+  const pendingAuctionPrompt = useMemo<AuctionSettlementPrompt | null>(() => {
+    if (screen !== 'PLAYING' || !effectiveCurrentUid) return null;
+
+    for (const auc of liveAuctions) {
+      if (auc.status === 'SOLD' && auc.winnerUid === effectiveCurrentUid && !auc.buyerClaimed) {
+        const id = `prompt:buyer:${auc.id}`;
+        if (!dismissedAuctionPromptIds.includes(id)) {
+          return {
+            id,
+            kind: 'BUYER_RECEIVE_DRAGON',
+            auction: auc,
+            netCorn: 0,
+            netStars: 0,
+            taxBurned: 0,
+          };
+        }
+      }
+
+      if (auc.status === 'SOLD' && auc.sellerUid === effectiveCurrentUid && !auc.sellerClaimed) {
+        const id = `prompt:seller:${auc.id}`;
+        if (!dismissedAuctionPromptIds.includes(id)) {
+          const isBuyNowStars = auc.settlementType === 'BUY_NOW';
+          const isBuyNowCorn = auc.settlementType === 'BUY_NOW_CORN';
+          const isStarBidWin =
+            !isBuyNowStars &&
+            !isBuyNowCorn &&
+            Boolean(auc.highestBidPaidStars && auc.highestBidPaidStars > 0);
+          const grossStars = isBuyNowStars
+            ? auc.buyNowStars
+            : isStarBidWin
+              ? Number(auc.highestBidPaidStars || 0)
+              : 0;
+          const grossCorn =
+            grossStars > 0
+              ? 0
+              : auc.highestBidPaidCorn && auc.highestBidPaidCorn > 0
+                ? auc.highestBidPaidCorn
+                : isBuyNowCorn
+                  ? (auc.buyNowCorn ?? auc.currentCornPrice)
+                  : auc.currentCornPrice;
+
+          if (grossStars > 0) {
+            const { net, taxBurned } = calculateAuctionNetProceeds(grossStars);
+            return {
+              id,
+              kind: 'SELLER_RECEIVE_PROCEEDS',
+              auction: auc,
+              netCorn: 0,
+              netStars: net,
+              taxBurned,
+            };
+          }
+          const { net, taxBurned } = calculateAuctionNetProceeds(grossCorn);
+          return {
+            id,
+            kind: 'SELLER_RECEIVE_PROCEEDS',
+            auction: auc,
+            netCorn: net,
+            netStars: 0,
+            taxBurned,
+          };
+        }
+      }
+
+      if (
+        auc.status === 'CANCELLED' &&
+        auc.settlementType === 'EXPIRED' &&
+        auc.sellerUid === effectiveCurrentUid &&
+        !auc.sellerClaimed
+      ) {
+        const id = `prompt:reclaim:${auc.id}`;
+        if (!dismissedAuctionPromptIds.includes(id)) {
+          return {
+            id,
+            kind: 'SELLER_RECLAIM_EXPIRED',
+            auction: auc,
+            netCorn: 0,
+            netStars: 0,
+            taxBurned: 0,
+          };
+        }
+      }
+    }
+
+    return null;
+  }, [screen, effectiveCurrentUid, liveAuctions, dismissedAuctionPromptIds]);
+
+  const dismissAuctionVisualAlert = useCallback(() => {
+    setAuctionVisualAlert(null);
+  }, []);
+
+  const dismissAuctionSettlementPrompt = useCallback((promptId: string) => {
+    setDismissedAuctionPromptIds((prev) => (prev.includes(promptId) ? prev : [...prev, promptId]));
+  }, []);
+
+  const approveAuctionSettlementPrompt = useCallback(
+    async (prompt: AuctionSettlementPrompt) => {
+      if (prompt.kind === 'BUYER_RECEIVE_DRAGON') {
+        await handleClaimBuyerAuction(prompt.auction.id);
+        setActiveTab('DUCKS');
+      } else if (prompt.kind === 'SELLER_RECEIVE_PROCEEDS') {
+        await handleClaimSellerAuction(prompt.auction.id);
+      } else {
+        await handleCancelLiveAuction(prompt.auction.id);
+        setActiveTab('DUCKS');
+      }
+      setAuctionVisualAlert(null);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveAuctions, effectiveCurrentUid]
+  );
+
+  const handleRequestNotificationPermission = useCallback(async () => {
+    const nextPerm = await requestLocalNotificationPermission();
+    setLocalNotifPermission(nextPerm);
+    if (nextPerm === 'granted') {
+      runCentralAction({ type: 'UPDATE_NOTIFICATION_PREFS', prefs: { enabled: true } }, { silentToast: true });
+      showToast('تم تفعيل الإشعارات المحلية وتنبيهات تيليجرام بنجاح 🔔');
+      await sendLocalNotification(
+        {
+          tag: `notif_enabled:${Date.now()}`,
+          title: '🔔 إشعارات DRAGON × AMF مفعّلة!',
+          body: 'ستصلك تنبيهات المزايدات، تجدد وقت الإطعام، الأحداث، والمهام حتى عند خروجك من التطبيق.',
+          category: 'auctions',
+          targetTab: 'AUCTIONS',
+          forceWhenVisible: true,
+        },
+        normalizeNotificationPrefs({ ...latestStateRef.current.notificationPrefs, enabled: true }),
+        handleNotificationNavigate
+      );
+    } else if (nextPerm === 'denied') {
+      showToast('تم رفض إذن إشعارات المتصفح — ستعمل تنبيهات تيليجرام التلقائية عند الخروج.');
+    } else {
+      runCentralAction({ type: 'UPDATE_NOTIFICATION_PREFS', prefs: { enabled: true } }, { silentToast: true });
+      showToast('تم تفعيل التنبيهات الذكية داخل تيليجرام 🔔');
+    }
+    return nextPerm;
+  }, [handleNotificationNavigate, runCentralAction, showToast]);
+
+  const handleUpdateNotificationPrefs = useCallback(
+    (patch: Partial<LocalNotificationPrefs>) => {
+      runCentralAction({ type: 'UPDATE_NOTIFICATION_PREFS', prefs: patch }, { silentToast: true });
+    },
+    [runCentralAction]
+  );
+
+  const handleToggleFollowAuction = useCallback(
+    async (auctionId: string) => {
+      const receipt = runCentralAction(
+        { type: 'TOGGLE_FOLLOW_AUCTION', auctionId },
+        { silentToast: true }
+      );
+      const nextFollow = Boolean(receipt.extra?.following);
+
+      if (
+        nextFollow &&
+        getLocalNotificationPermissionState() === 'default'
+      ) {
+        const perm = await requestLocalNotificationPermission();
+        setLocalNotifPermission(perm);
+      }
+
+      showToast(
+        nextFollow
+          ? 'تمت متابعة التنين — ستصلك إشعارات فورية عند أي مزايدة جديدة 🔔'
+          : 'تم إلغاء متابعة تنبيهات هذا التنين'
+      );
+    },
+    [runCentralAction, showToast]
+  );
+
+  const handleSendTestNotification = useCallback(async () => {
+    const perm = await requestLocalNotificationPermission();
+    setLocalNotifPermission(perm);
+    const prefs = normalizeNotificationPrefs({
+      ...latestStateRef.current.notificationPrefs,
+      enabled: true,
+    });
+    const res = await sendLocalNotification(
+      {
+        tag: `test_notif:${Date.now()}`,
+        title: '🐉 تنبيه تجريبي · DRAGON × AMF',
+        body: 'الإشعارات المحلية نشطة وجاهزة لتنبيهك بالمزادات والأحداث والمهام وتجدد الإطعام!',
+        category: 'auctions',
+        targetTab: 'AUCTIONS',
+        forceWhenVisible: true,
+        renotify: true,
+      },
+      prefs,
+      handleNotificationNavigate
+    );
+    if (!res.delivered) {
+      showToast('تم تفعيل التنبيهات داخل التطبيق — تحقّق من أذونات الإشعارات في نظام الجهاز 🔔');
+    } else {
+      showToast('تم إرسال الإشعار التجريبي بنجاح 🔔');
+    }
+  }, [handleNotificationNavigate, showToast]);
+
+  const handleRefreshAdChain = useCallback(async () => {
+    setAdChainLoading(true);
+    try {
+      const chain = await fetchAdChainState(effectiveCurrentUid);
+      setAdChain(chain);
+    } catch {
+      // ignore transient network error
+    } finally {
+      setAdChainLoading(false);
+    }
+  }, [effectiveCurrentUid]);
+
+  useEffect(() => {
+    void handleRefreshAdChain();
+    const onFocus = () => {
+      void handleRefreshAdChain();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [handleRefreshAdChain]);
+
+  const handleWatchAdChainSlot = useCallback(
+    async (adIndex: number) => {
+      if (adChainBusyIndex !== null) return;
+      setAdChainBusyIndex(adIndex);
+      try {
+        const res = await watchSequentialAd(effectiveCurrentUid, adIndex);
+        if (res.chain) {
+          setAdChain(res.chain);
+        }
+        if (!res.rewarded) {
+          soundFX.playError();
+          showToast(res.message);
+          return;
+        }
+        soundFX.playGodConfirm();
+        triggerTelegramHaptic('light');
+        showToast(res.message);
+      } catch {
+        soundFX.playError();
+        showToast('تعذر الاتصال بخادم الإعلانات.');
+      } finally {
+        setAdChainBusyIndex(null);
+      }
+    },
+    [adChainBusyIndex, effectiveCurrentUid, showToast]
+  );
+
+  const handleClaimAdChainSlot = useCallback(
+    async (adIndex: number) => {
+      if (adChainBusyIndex !== null) return;
+      setAdChainBusyIndex(adIndex);
+      try {
+        const res = await claimSequentialAdReward(effectiveCurrentUid, adIndex);
+        if (res.chain) {
+          setAdChain(res.chain);
+        }
+        if (!res.ok || !res.granted) {
+          soundFX.playError();
+          showToast(res.message);
+          return;
+        }
+        runCentralAction({
+          type: 'GRANT_AD_CHAIN_REWARD',
+          adIndex: res.granted.adIndex,
+          food: res.granted.food,
+          eggs: res.granted.eggs,
+          speedupTier: res.granted.speedupTier,
+        });
+      } catch {
+        soundFX.playError();
+        showToast('تعذر استلام مكافأة الإعلان.');
+      } finally {
+        setAdChainBusyIndex(null);
+      }
+    },
+    [adChainBusyIndex, effectiveCurrentUid, runCentralAction, showToast]
+  );
+
   const claimableDailyCount = state.dailyTasks.filter(
     (t) => !t.claimed && t.progress >= t.target
   ).length;
@@ -1744,6 +2473,7 @@ export function useGameController() {
     setActiveTab,
     navigateToTab,
     openDragonAuctionFor,
+    openAuctionMarketView,
     marketPreselect,
     godsInitialSubTab,
     setGodsInitialSubTab,
@@ -1756,6 +2486,16 @@ export function useGameController() {
     hasSave,
     toast,
     showToast,
+    auctionVisualAlert,
+    dismissAuctionVisualAlert,
+    pendingAuctionPrompt,
+    dismissAuctionSettlementPrompt,
+    approveAuctionSettlementPrompt,
+    localNotifPermission,
+    handleRequestNotificationPermission,
+    handleUpdateNotificationPrefs,
+    handleToggleFollowAuction,
+    handleSendTestNotification,
     timedBonusReadyIn,
     extraChestReadyIn,
     blitzSecLeft,
@@ -1763,8 +2503,15 @@ export function useGameController() {
     tgUserInfo,
     effectiveCurrentUid,
     isOnlineAuthed,
+    adChain,
+    adChainLoading,
+    adChainBusyIndex,
+    handleRefreshAdChain,
+    handleWatchAdChainSlot,
+    handleClaimAdChainSlot,
     leaderboardPlayers,
     liveAuctions,
+    auctionMarkets: resolvedAuctionMarkets,
     allianceDirectory,
     competitionParticipants,
     competitionMeta,
@@ -1776,13 +2523,17 @@ export function useGameController() {
     handleSelectDuck: (index: number) => runCentralAction({ type: 'SELECT_DUCK', index }),
     handleFeedDuck,
     handleStartBreeding: (duckId: string) => runCentralAction({ type: 'START_BREEDING', duckId }),
+    handleUseBreedingSpeedup: (duckId: string, tier: BreedingSpeedupTier) =>
+      runCentralAction({ type: 'USE_BREEDING_SPEEDUP', duckId, tier }),
+    handleHatchLuckyBreedingEgg: (eggId: string) =>
+      runCentralAction({ type: 'HATCH_LUCKY_BREEDING_EGG', eggId }),
     handleUpgradeXlWithEggs: (duckId: string) => runCentralAction({ type: 'UPGRADE_XL_EGGS', duckId }),
     handleUpgradeStarCustomization: (duckId: string, steps = 1) =>
       runCentralAction({ type: 'UPGRADE_STAR_CUSTOMIZATION', duckId, steps }),
     handleUpgradeDuckSkill: (duckId: string) => runCentralAction({ type: 'UPGRADE_DUCK_SKILL', duckId }),
     handleTrainDragon: (duckId: string) => runCentralAction({ type: 'TRAIN_DRAGON', duckId }),
     handleUpgradeSquadTalent: (talentKey: SquadTalentKey) =>
-      runCentralAction({ type: 'UPGRADE_SQUAD_TALENT', talentKey }),
+      runAllianceSharedAction({ type: 'UPGRADE_SQUAD_TALENT', talentKey }),
     handleForgeRelic: (offerId: RelicForgeOffer['id']) =>
       runCentralAction({ type: 'FORGE_RELIC', offerId }),
     handleUnlockSlot: (slotIndex: number) => runCentralAction({ type: 'UNLOCK_DRAGON_SLOT', slotIndex }),
@@ -1847,27 +2598,27 @@ export function useGameController() {
     handleFundAllianceTech: (
       techId: AllianceTechId,
       mode: 'ENERGY_SMALL' | 'ENERGY_CONVOY' | 'POOL'
-    ) => runCentralAction({ type: 'FUND_ALLIANCE_TECH', techId, mode }),
+    ) => runAllianceSharedAction({ type: 'FUND_ALLIANCE_TECH', techId, mode }),
     handleConvertBlessingToResearch: (godId: string, targetTechId: AllianceTechId) =>
-      runCentralAction({ type: 'CONVERT_BLESSING_TO_RESEARCH', godId, targetTechId }),
+      runAllianceSharedAction({ type: 'CONVERT_BLESSING_TO_RESEARCH', godId, targetTechId }),
     handleStartAllianceResearch: (techId: AllianceTechId) =>
-      runCentralAction({ type: 'START_ALLIANCE_RESEARCH', techId }),
+      runAllianceSharedAction({ type: 'START_ALLIANCE_RESEARCH', techId }),
     handleSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'GOLD_24H') =>
-      runCentralAction({ type: 'SPEEDUP_ALLIANCE_RESEARCH', mode }),
+      runAllianceSharedAction({ type: 'SPEEDUP_ALLIANCE_RESEARCH', mode }),
     handleStartAllianceRally: (
       targetId: string,
       prepMinutes: number,
       selectedDragonIds?: string[]
-    ) => runCentralAction({ type: 'START_ALLIANCE_RALLY', targetId, prepMinutes, selectedDragonIds }),
+    ) => runAllianceSharedAction({ type: 'START_ALLIANCE_RALLY', targetId, prepMinutes, selectedDragonIds }),
     handleDispatchDragonToRally: (dragonId: string) =>
-      runCentralAction({ type: 'DISPATCH_DRAGON_TO_RALLY', dragonId }),
+      runAllianceSharedAction({ type: 'DISPATCH_DRAGON_TO_RALLY', dragonId }),
     handleReinforceRally: (mode: 'ALLY_CALL' | 'SELF_BOOST') =>
-      runCentralAction({ type: 'REINFORCE_RALLY', mode }),
+      runAllianceSharedAction({ type: 'REINFORCE_RALLY', mode }),
     handleSpeedupRally: (mode: 'ALLY_HELP' | 'RESOURCE_BOOST' | 'FAST_MARCH') =>
-      runCentralAction({ type: 'SPEEDUP_RALLY', mode }),
-    handleResolveAllianceRally: () => runCentralAction({ type: 'RESOLVE_ALLIANCE_RALLY' }),
+      runAllianceSharedAction({ type: 'SPEEDUP_RALLY', mode }),
+    handleResolveAllianceRally: () => runAllianceSharedAction({ type: 'RESOLVE_ALLIANCE_RALLY' }),
     handleHarvestOccupiedSite: (targetId: string) =>
-      runCentralAction({ type: 'HARVEST_OCCUPIED_SITE', targetId }),
+      runAllianceSharedAction({ type: 'HARVEST_OCCUPIED_SITE', targetId }),
     handleMarkNotificationRead: (notifId: string | 'ALL') =>
       runCentralAction({ type: 'MARK_NOTIFICATION_READ', notifId }, { silentToast: true }),
     handleSendQuickAllianceInvite: (
@@ -1882,30 +2633,30 @@ export function useGameController() {
         actionLabel,
       }),
     handleDistributeAllianceDividends: () =>
-      runCentralAction({ type: 'DISTRIBUTE_ALLIANCE_DIVIDENDS' }),
+      runAllianceSharedAction({ type: 'DISTRIBUTE_ALLIANCE_DIVIDENDS' }),
     handleHelpAllies: () => runCentralAction({ type: 'HELP_ALLIES' }),
     handleAllianceBreedSpeedup: () => runCentralAction({ type: 'ALLIANCE_BREED_SPEEDUP' }),
     handleAttackAllianceBoss,
     handleSupportCoopGoal: (coopId: AllianceCoopMissionMeta['id']) =>
-      runCentralAction({ type: 'SUPPORT_COOP_GOAL', coopId }),
+      runAllianceSharedAction({ type: 'SUPPORT_COOP_GOAL', coopId }),
     handleClaimCoopGoal: (coopId: AllianceCoopMissionMeta['id']) =>
-      runCentralAction({ type: 'CLAIM_COOP_GOAL', coopId }),
+      runAllianceSharedAction({ type: 'CLAIM_COOP_GOAL', coopId }),
     handleDonateDragonToSwarm: (dragonId: string) =>
-      runCentralAction({ type: 'DONATE_DRAGON_TO_SWARM', dragonId }),
-    handleTrainSwarmDragon: () => runCentralAction({ type: 'TRAIN_SWARM_DRAGON' }),
+      runAllianceSharedAction({ type: 'DONATE_DRAGON_TO_SWARM', dragonId }),
+    handleTrainSwarmDragon: () => runAllianceSharedAction({ type: 'TRAIN_SWARM_DRAGON' }),
     handleUpgradeSwarmDragonSkill: (key: SwarmDragonUpgradeKey) =>
-      runCentralAction({ type: 'UPGRADE_SWARM_SKILL', key }),
+      runAllianceSharedAction({ type: 'UPGRADE_SWARM_SKILL', key }),
     handleUpgradeSwarmDragonGear: (slot: SwarmDragonGearSlot) =>
-      runCentralAction({ type: 'UPGRADE_SWARM_GEAR', slot }),
+      runAllianceSharedAction({ type: 'UPGRADE_SWARM_GEAR', slot }),
     handleSelectSwarmDragonSkin: (skin: DuckSkinId) =>
-      runCentralAction({ type: 'SELECT_SWARM_SKIN', skin }, { silentToast: true }),
+      runAllianceSharedAction({ type: 'SELECT_SWARM_SKIN', skin }, { silentToast: true }),
     handleClaimAllianceQuest: (questId: AllianceQuestMeta['id']) =>
       runCentralAction({ type: 'CLAIM_ALLIANCE_QUEST', questId }),
     handleClaimActivityChest: (threshold: number) =>
       runCentralAction({ type: 'CLAIM_ACTIVITY_CHEST', threshold }),
     handleClaimAllianceGift: (giftId: string) =>
-      runCentralAction({ type: 'CLAIM_ALLIANCE_GIFT', giftId }),
-    handleClaimAllAllianceGifts: () => runCentralAction({ type: 'CLAIM_ALL_ALLIANCE_GIFTS' }),
+      runAllianceSharedAction({ type: 'CLAIM_ALLIANCE_GIFT', giftId }),
+    handleClaimAllAllianceGifts: () => runAllianceSharedAction({ type: 'CLAIM_ALL_ALLIANCE_GIFTS' }),
     handleBuyAllianceShopOffer: (offerId: AllianceShopOffer['id']) =>
       runCentralAction({ type: 'BUY_ALLIANCE_SHOP_OFFER', offerId }),
     handleActivateGod: (godId: string, payWith: 'gold' | 'stars') =>
@@ -1913,7 +2664,7 @@ export function useGameController() {
     // Market & Auctions
     handleBuyStorePackage: (packageId: string) =>
       runCentralAction({ type: 'BUY_STORE_PACKAGE', packageId }),
-    handleWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs') =>
+    handleWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup') =>
       runCentralAction({ type: 'WATCH_REWARDED_AD', kind }),
     handleSellOwnDragon: (duckId: string, cornPrice: number) =>
       runCentralAction({ type: 'SELL_OWN_DRAGON', duckId, cornPrice }),
@@ -1925,6 +2676,9 @@ export function useGameController() {
     handleCancelLiveAuction,
     handleClaimBuyerAuction,
     handleClaimSellerAuction,
+    resolveDragonAuctionQuote,
+    handleShareAuctionTelegram,
+    handleShareMarketTelegram,
     // Tasks, Trader, Passes, System
     handleBuyTraderDeal: () => runCentralAction({ type: 'BUY_TRADER_DEAL' }),
     handleClaimDailyTask: (taskId: string) => runCentralAction({ type: 'CLAIM_DAILY_TASK', taskId }),

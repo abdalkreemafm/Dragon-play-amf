@@ -1,4 +1,4 @@
-import { Duck, EggItemType, GameState, GridCell } from '../types/game';
+import { Duck, EggItemType, GameState, GridCell, LuckyBreedingEgg } from '../types/game';
 import {
   EGG_GRID_INITIAL_UNLOCKED,
   EGG_GRID_TOTAL_SLOTS,
@@ -28,6 +28,7 @@ import {
   syncDailyEconomyState,
 } from '../utils/economyEngine';
 import { getTelegramUser } from '../utils/telegram';
+import { createDefaultNotificationPrefs, normalizeNotificationPrefs } from '../utils/localNotifications';
 import { createFallbackStarterDragon, fillGridFromQueue } from './economyHelpers';
 
 export const STORAGE_KEY = 'dragon_dmd_save_v1';
@@ -103,7 +104,7 @@ export function loadSavedState(): { state: GameState; hasSave: boolean; offlineD
           unlockedSlots,
         });
         let legacyDmdFolded = 0;
-        let offlineBreedingEggs = 0;
+        const offlineLuckyEggs: LuckyBreedingEgg[] = [];
 
         const migratedDragons: Duck[] = parsed.ducks.map((d) => {
           const rawCustom = d.customLevel ?? 0;
@@ -131,28 +132,25 @@ export function loadSavedState(): { state: GameState; hasSave: boolean; offlineD
           let lastBreedingEggAt = d.lastBreedingEggAt ?? null;
           let powerRating = d.powerRating ?? RARITY_STYLE[d.rarity].basePower + level * 20;
 
-          if (breedingEndsAt) {
-            const anchor = lastBreedingEggAt ?? breedingEndsAt - ECONOMY_LIMITS.BREEDING_DURATION_MS;
-            const effectiveEnd = Math.min(nowTs, breedingEndsAt);
-            const eggsEarned = Math.max(
-              0,
-              Math.floor((effectiveEnd - anchor) / ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS)
-            );
-            offlineBreedingEggs += eggsEarned;
-            lastBreedingEggAt = anchor + eggsEarned * ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS;
-
-            if (nowTs >= breedingEndsAt) {
-              const nextLv = Math.min(5, breedingNextLevel ?? level + 1);
-              powerRating += 30 + nextLv * 15;
-              level = nextLv;
-              feedsRequired = getLevelRequiredFeeds(nextLv);
-              feedsProgress = 0;
-              feedClicksSinceReset = 0;
-              costResetEndsAt = null;
-              breedingEndsAt = null;
-              breedingNextLevel = null;
-              lastBreedingEggAt = null;
-            }
+          if (breedingEndsAt && nowTs >= breedingEndsAt) {
+            const nextLv = Math.min(5, breedingNextLevel ?? level + 1);
+            powerRating += 30 + nextLv * 15;
+            level = nextLv;
+            feedsRequired = getLevelRequiredFeeds(nextLv);
+            feedsProgress = 0;
+            feedClicksSinceReset = 0;
+            costResetEndsAt = null;
+            breedingEndsAt = null;
+            breedingNextLevel = null;
+            lastBreedingEggAt = null;
+            offlineLuckyEggs.push({
+              id: `lbe_${nowTs}_${d.id}`,
+              parentRarity: d.rarity ?? 'COMMON',
+              parentName: d.name ?? 'تنين',
+              earnedAt: nowTs,
+            });
+          } else if (breedingEndsAt) {
+            lastBreedingEggAt = null;
           }
 
           const sizeTier = resolveDragonSize(d);
@@ -213,8 +211,16 @@ export function loadSavedState(): { state: GameState; hasSave: boolean; offlineD
             username: resolvedUsername,
             hapticsEnabled: parsed.hapticsEnabled ?? true,
             dragonMotionEnabled: parsed.dragonMotionEnabled ?? true,
+            followedAuctionIds: Array.isArray(parsed.followedAuctionIds)
+              ? parsed.followedAuctionIds.slice(0, 50)
+              : [],
+            notificationPrefs: normalizeNotificationPrefs(parsed.notificationPrefs),
             dmdTotal: (parsed.dmdTotal ?? 0) + legacyDmdFolded,
-            breedingEggs: (parsed.breedingEggs ?? 0) + offlineBreedingEggs,
+            breedingEggs: parsed.breedingEggs ?? 0,
+            luckyBreedingEggs: [
+              ...(Array.isArray(parsed.luckyBreedingEggs) ? parsed.luckyBreedingEggs : []),
+              ...offlineLuckyEggs,
+            ],
             customizedVault: parsed.customizedVault ?? [],
             ducks: normalizedDragons,
             godCards: syncedGodCards,
@@ -346,6 +352,8 @@ export function loadSavedState(): { state: GameState; hasSave: boolean; offlineD
       eggQueue: initialFilled.eggQueue,
       schemaVersion: 3,
       username: tgUser?.displayName || defaults.username,
+      followedAuctionIds: [],
+      notificationPrefs: createDefaultNotificationPrefs(),
     },
     hasSave: false,
     offlineDmdEarned: 0,
@@ -371,3 +379,88 @@ export function writeCompactedSave(stateToSave: GameState): void {
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(compacted));
 }
+
+const LOCAL_PLAYER_ID_KEY = 'dragon_local_player_id_v1';
+const LOCAL_ALLIANCES_KEY = 'dragon_dmd_local_alliances_v1';
+const LOCAL_AUCTIONS_KEY = 'dragon_dmd_local_auctions_v1';
+const LOCAL_AUCTION_MARKETS_KEY = 'dragon_dmd_local_auction_markets_v1';
+
+export function getOrCreateLocalPlayerId(): string {
+  if (typeof window === 'undefined') return 'local_tamer_default';
+  try {
+    const existing = window.localStorage.getItem(LOCAL_PLAYER_ID_KEY);
+    if (existing && existing.trim()) return existing.trim();
+    const tg = getTelegramUser();
+    const id = tg?.id
+      ? `local_tg_${tg.id}`
+      : `local_tamer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    window.localStorage.setItem(LOCAL_PLAYER_ID_KEY, id);
+    return id;
+  } catch {
+    return 'local_tamer_default';
+  }
+}
+
+export function loadLocalAlliances(): import('../types/game').RealAllianceDirectoryItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ALLIANCES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAlliances(items: import('../types/game').RealAllianceDirectoryItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_ALLIANCES_KEY, JSON.stringify(items.slice(0, 60)));
+  } catch {
+    // ignore storage quota
+  }
+}
+
+export function loadLocalAuctions(): import('../types/game').DragonAuctionRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_AUCTIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAuctions(items: import('../types/game').DragonAuctionRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_AUCTIONS_KEY, JSON.stringify(items.slice(0, 60)));
+  } catch {
+    // ignore storage quota
+  }
+}
+
+export function loadLocalAuctionMarkets(): import('../types/game').AuctionMarketSnapshot[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_AUCTION_MARKETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAuctionMarkets(items: import('../types/game').AuctionMarketSnapshot[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_AUCTION_MARKETS_KEY, JSON.stringify(items.slice(0, 12)));
+  } catch {
+    // ignore storage quota
+  }
+}
+

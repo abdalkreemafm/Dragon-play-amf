@@ -163,7 +163,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-white truncate">@{username}</div>
               <div className="text-[11px] font-bold text-emerald-300 truncate">
-                {isTelegramVerified ? 'هوية تيليجرام موثقة ✓' : 'حفظ محلي نشط (افتح من تيليجرام للأونلاين)'}
+                {isTelegramVerified ? 'تيليجرام · الحفظ المحلي نشط ✓' : 'الحفظ المحلي نشط ✓ (localStorage)'}
               </div>
             </div>
           </div>

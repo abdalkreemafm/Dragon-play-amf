@@ -9,6 +9,16 @@ export {
   withBurnedStars,
 } from './gameCoordinator';
 export { fillGridFromQueue } from './economyHelpers';
+export {
+  getOrCreateLocalPlayerId,
+  loadLocalAlliances,
+  loadLocalAuctionMarkets,
+  loadLocalAuctions,
+  migrateGridTo30Slots,
+  saveLocalAlliances,
+  saveLocalAuctionMarkets,
+  saveLocalAuctions,
+} from './storage';
 export type {
   CentralActionReceipt,
   CentralActionOutcome,

@@ -44,6 +44,7 @@ import { AllianceMainSubTab } from '../GodsTab';
 
 interface AllianceModalsProps {
   state: GameState;
+  currentUid?: string | null;
   selfRealRole: AllianceMemberRole;
   activeRally: AllianceActiveRally | null;
   activeRallyEffectivePower: number;
@@ -95,6 +96,7 @@ interface AllianceModalsProps {
 
 export const AllianceModals: React.FC<AllianceModalsProps> = ({
   state,
+  currentUid,
   selfRealRole,
   activeRally,
   activeRallyEffectivePower,
@@ -259,8 +261,9 @@ export const AllianceModals: React.FC<AllianceModalsProps> = ({
             </div>
 
             {(() => {
+              const selfUid = currentUid || 'player_self';
               const selfParticipant = activeRally.participants.find(
-                (pt) => pt.id === 'player_self'
+                (pt) => pt.id === selfUid || pt.id === 'player_self'
               );
               const sentDragonIds = new Set(
                 (selfParticipant?.dragons ?? []).map((dr) => dr.id)
@@ -370,7 +373,7 @@ export const AllianceModals: React.FC<AllianceModalsProps> = ({
                     <div
                       key={pt.id}
                       className={`rounded-xl p-2.5 border space-y-1.5 ${
-                        pt.id === 'player_self'
+                        pt.id === (currentUid || 'player_self') || pt.id === 'player_self'
                           ? 'bg-amber-500/10 border-amber-400/50'
                           : 'bg-slate-900/90 border-slate-800'
                       }`}

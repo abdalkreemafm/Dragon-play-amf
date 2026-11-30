@@ -308,13 +308,15 @@ export interface StorePackage {
   tag: string;
 }
 
+export const STARS_PER_USD = 50; // 10,000 ★ = $200
+
 export const STORE_PACKAGES: StorePackage[] = [
   {
     id: 'pkg_stars_starter',
     title: 'حزمة نجوم التخصيص',
-    desc: '+80 نجمة ★ و +1,200 طعام تنين',
-    priceUsd: 1.99,
-    starsReward: 80,
+    desc: '+100 نجمة ★ و +1,200 طعام تنين',
+    priceUsd: 2.00,
+    starsReward: 100,
     energyReward: 1200,
     eggsReward: ['egg_3', 'egg_3'],
     tag: 'تقدّم سريع',
@@ -322,9 +324,9 @@ export const STORE_PACKAGES: StorePackage[] = [
   {
     id: 'pkg_rare_hatchery',
     title: 'صندوق البيض الملكي',
-    desc: '+220 نجمة ★ و 4 بيضات نادرة مع معزز دمج',
-    priceUsd: 4.99,
-    starsReward: 220,
+    desc: '+250 نجمة ★ و 4 بيضات نادرة مع معزز دمج',
+    priceUsd: 5.00,
+    starsReward: 250,
     energyReward: 3500,
     eggsReward: ['egg_5', 'egg_5', 'egg_6', 'egg_4'],
     tag: 'الأكثر طلباً',
@@ -332,9 +334,9 @@ export const STORE_PACKAGES: StorePackage[] = [
   {
     id: 'pkg_legendary_dragon',
     title: 'صندوق التنين الإمبراطوري الأسطوري',
-    desc: 'تنين أسطوري بمستوى 3 وتاج المجد + 400 نجمة ★',
-    priceUsd: 9.99,
-    starsReward: 400,
+    desc: 'تنين أسطوري بمستوى 3 وتاج المجد + 500 نجمة ★',
+    priceUsd: 10.00,
+    starsReward: 500,
     energyReward: 8000,
     eggsReward: ['egg_7', 'egg_love'],
     legendaryDragon: {
@@ -345,6 +347,46 @@ export const STORE_PACKAGES: StorePackage[] = [
       aura: 'gold',
     },
     tag: 'عنصر أسطوري',
+  },
+  {
+    id: 'pkg_stars_royal_25',
+    title: 'حزمة الخزانة الملكية',
+    desc: '+1,250 نجمة ★ و +20,000 طعام تنين',
+    priceUsd: 25.00,
+    starsReward: 1250,
+    energyReward: 20000,
+    eggsReward: ['egg_7', 'egg_8', 'egg_love'],
+    tag: 'قيمة مضاعفة',
+  },
+  {
+    id: 'pkg_stars_imperial_50',
+    title: 'حزمة القمة الإمبراطورية',
+    desc: '+2,500 نجمة ★ و +45,000 طعام تنين',
+    priceUsd: 50.00,
+    starsReward: 2500,
+    energyReward: 45000,
+    eggsReward: ['egg_8', 'egg_9', 'egg_love'],
+    tag: 'نخبة الفرسان',
+  },
+  {
+    id: 'pkg_stars_mythic_100',
+    title: 'صندوق السيادة الخرافي',
+    desc: '+5,000 نجمة ★ و +100,000 طعام تنين',
+    priceUsd: 100.00,
+    starsReward: 5000,
+    energyReward: 100000,
+    eggsReward: ['egg_9', 'egg_10', 'egg_love'],
+    tag: 'سيادة السرب',
+  },
+  {
+    id: 'pkg_stars_sovereign_200',
+    title: 'حزمة العرش الكبرى',
+    desc: '+10,000 نجمة ★ و +250,000 طعام تنين',
+    priceUsd: 200.00,
+    starsReward: 10000,
+    energyReward: 250000,
+    eggsReward: ['egg_10', 'egg_10', 'egg_love', 'egg_love'],
+    tag: 'الحزمة الكبرى',
   },
 ];
 
@@ -390,9 +432,9 @@ export const WEEKEND_EVENTS = LIVE_EVENTS_REGISTRY;
 
 export const TOURNAMENT_MILESTONES: TournamentMilestoneConfig[] = [
   { score: 40, labelAr: '+150 طعام 🍖', reward: { corn: 150 } },
-  { score: 100, labelAr: '+250 طعام و +4 ★', reward: { corn: 250, stars: 4 } },
-  { score: 250, labelAr: '+500 طعام و +12 ★ و +2 💎', reward: { corn: 500, stars: 12, duckGold: 2 } },
-  { score: 400, labelAr: '+800 طعام و +20 ★ و +4 💎', reward: { corn: 800, stars: 20, duckGold: 4 } },
+  { score: 100, labelAr: '+250 طعام و +4★ ومسرّع 6س', reward: { corn: 250, stars: 4, breedSpeedup6h: 1 } },
+  { score: 250, labelAr: '+500 طعام و +12★ ومسرّع 12س', reward: { corn: 500, stars: 12, duckGold: 2, breedSpeedup12h: 1 } },
+  { score: 400, labelAr: '+800 طعام و +20★ ومسرّع 24س', reward: { corn: 800, stars: 20, duckGold: 4, breedSpeedup24h: 1 } },
 ];
 
 export const TREASURE_RACE_STEPS: TreasureStepConfig[] = [
@@ -405,20 +447,20 @@ export const TREASURE_RACE_STEPS: TreasureStepConfig[] = [
   {
     step: 2,
     titleAr: 'الخطوة الثانية · مذبح النار',
-    rewardLabelAr: '+280 طاقة + 6 ★ + 3 💎',
-    reward: { corn: 280, stars: 6, duckGold: 3 },
+    rewardLabelAr: '+280 طاقة + 6 ★ + مسرّع 6س ⏳',
+    reward: { corn: 280, stars: 6, duckGold: 3, breedSpeedup6h: 1 },
   },
   {
     step: 3,
     titleAr: 'الخطوة الثالثة · قبة الصاعقة',
-    rewardLabelAr: '+420 طاقة + 10 ★ + بيضة [4]',
-    reward: { corn: 420, stars: 10, eggs: ['egg_4'] },
+    rewardLabelAr: '+420 طاقة + 10 ★ + مسرّع 12س ⏳',
+    reward: { corn: 420, stars: 10, eggs: ['egg_4'], breedSpeedup12h: 1 },
   },
   {
     step: 4,
     titleAr: 'الخطوة الرابعة · خزانة الأساطير',
-    rewardLabelAr: '+650 طاقة + 18 ★ + 5 💎 + معزز دمج',
-    reward: { corn: 650, stars: 18, duckGold: 5, autoMergeBoosters: 1 },
+    rewardLabelAr: '+650 طاقة + 18 ★ + مسرّع 24س ⏳',
+    reward: { corn: 650, stars: 18, duckGold: 5, autoMergeBoosters: 1, breedSpeedup24h: 1 },
   },
 ];
 
@@ -434,15 +476,15 @@ export const HONOR_PACKS_REGISTRY: HonorPackConfig[] = [
     id: 'honor_p2',
     titleAr: 'حزمة الشرف الفضية',
     costLetters: 6,
-    rewardDescAr: '+620 طعام تنين و +4 💎 و +25 🏅',
-    reward: { corn: 620, duckGold: 4, medals: 25 },
+    rewardDescAr: '+620 طعام و +4 💎 ومسرّع تزاوج 6س',
+    reward: { corn: 620, duckGold: 4, medals: 25, breedSpeedup6h: 1 },
   },
   {
     id: 'honor_p3',
     titleAr: 'حزمة الشرف الإمبراطورية',
     costLetters: 12,
-    rewardDescAr: '+1,400 طعام تنين و +8 💎 وبيضة [5]',
-    reward: { corn: 1400, duckGold: 8, eggs: ['egg_5'] },
+    rewardDescAr: '+1,400 طعام و +8 💎 ومسرّع تزاوج 12س',
+    reward: { corn: 1400, duckGold: 8, eggs: ['egg_5'], breedSpeedup12h: 1 },
   },
 ];
 
@@ -555,10 +597,11 @@ export const PROMO_CODES_REGISTRY: PromoCodeReward[] = [
 export const WHEEL_REWARDS_REGISTRY: WheelRewardSegment[] = [
   { id: 'w_energy_180', label: '+220 طعام تنين 🍖', shortLabel: '+220 🍖', color: '#0284c7', reward: { corn: 220 } },
   { id: 'w_corn_320', label: '+320 طعام تنين 🍖', shortLabel: '+320 🍖', color: '#d97706', reward: { corn: 320 } },
+  { id: 'w_breed_speed_6h', label: 'حبة تسريع التزاوج 6س ⏳', shortLabel: 'تسريع 6س ⏳', color: '#be123c', reward: { breedSpeedup6h: 1 } },
   { id: 'w_gold_4', label: '+4 ذهب تنانين 💎', shortLabel: '+4 💎', color: '#7c3aed', reward: { duckGold: 4 } },
   { id: 'w_egg_4', label: 'بيضة الزمرد [4] 🥚', shortLabel: 'بيضة [4]', color: '#059669', reward: { eggs: ['egg_4'] } },
   { id: 'w_medals_18', label: '+18 وسام قتال 🏅', shortLabel: '+18 🏅', color: '#e11d48', reward: { medals: 18 } },
-  { id: 'w_jackpot', label: 'جائزة كبرى (+500 طعام و +5💎)', shortLabel: 'كبرى 💎', color: '#f59e0b', reward: { corn: 500, duckGold: 5, medals: 20 } },
+  { id: 'w_jackpot', label: 'جائزة كبرى (+500 طعام ومسرّع 12س)', shortLabel: 'كبرى ⏳', color: '#f59e0b', reward: { corn: 500, duckGold: 5, medals: 20, breedSpeedup12h: 1 } },
 ];
 
 export const RIVALS_CATALOG: RivalProfile[] = [
@@ -1208,13 +1251,14 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
     primaryItem: 'egg_3',
     primaryLabelAr: 'بيضة نادرة [3]',
     secondaryItem: 'chalice',
-    secondaryLabelAr: 'طعام ومفاتيح',
+    secondaryLabelAr: 'مسرّع تزاوج 6س ⏳',
     reward: {
       corn: 480,
       stars: 0,
       eggs: ['egg_3'],
       keys: 1,
       medals: 15,
+      breedSpeedup6h: 1,
       battlePassXp: 20,
     },
   },
@@ -1240,13 +1284,14 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
     primaryItem: 'egg_4',
     primaryLabelAr: 'بيضة زمرد [4]',
     secondaryItem: 'egg_2',
-    secondaryLabelAr: 'أوسمة الحلبة',
+    secondaryLabelAr: 'مسرّع تزاوج 6س ⏳',
     reward: {
       corn: 760,
       stars: 0,
       medals: 30,
       eggs: ['egg_4'],
       autoMergeBoosters: 1,
+      breedSpeedup6h: 1,
       battlePassXp: 30,
     },
   },
@@ -1272,7 +1317,7 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
     primaryItem: 'egg_5',
     primaryLabelAr: 'بيضتان [5]',
     secondaryItem: 'chest',
-    secondaryLabelAr: 'مفاتيح وشرف',
+    secondaryLabelAr: 'مسرّع تزاوج 12س ⏳',
     reward: {
       corn: 1100,
       stars: 0,
@@ -1280,6 +1325,7 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
       keys: 1,
       duckGold: 3,
       eggs: ['egg_5', 'egg_5'],
+      breedSpeedup12h: 1,
       battlePassXp: 40,
     },
   },
@@ -1289,7 +1335,7 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
     primaryItem: 'egg_6',
     primaryLabelAr: 'بيضة ياقوت [6]',
     secondaryItem: 'chest',
-    secondaryLabelAr: 'كنز الأسبوع',
+    secondaryLabelAr: 'مسرّع تزاوج 24س ⏳',
     reward: {
       corn: 1450,
       stars: 0,
@@ -1297,10 +1343,54 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
       keys: 2,
       eggs: ['egg_6'],
       autoMergeBoosters: 2,
+      breedSpeedup24h: 1,
       battlePassXp: 60,
     },
   },
 ];
+
+const RARITY_SKIN_POOLS: Record<Rarity, DuckSkinId[]> = {
+  COMMON: ['classic', 'gamer', 'pharaoh'],
+  UNCOMMON: ['aqua', 'cool', 'bride'],
+  RARE: ['pumpkin'],
+  EPIC: ['dj', 'ninja', 'coffee'],
+  LEGENDARY: ['lilac', 'cupid', 'skeleton', 'royal'],
+};
+
+export function createLv1DragonForRarity(rarity: Rarity, nowTs: number, playerTier = 1): Duck {
+  const pool = RARITY_SKIN_POOLS[rarity] ?? ['classic'];
+  const skin = pool[Math.floor(Math.random() * pool.length)] ?? 'classic';
+  const reqFeeds = getLevelRequiredFeeds(1);
+  return {
+    id: `dragon_lucky_${nowTs}_${Math.random().toString(36).slice(2, 6)}`,
+    name: SKIN_CATALOG[skin]?.name ?? 'تنين الحظ',
+    skin,
+    rarity,
+    level: 1,
+    maxLevel: 5,
+    customLevel: 0,
+    dmd: 0,
+    dmdStored: 0,
+    slotIndex: null,
+    feedCost: getFeedCost(1, rarity, playerTier, 0),
+    feedsProgress: 0,
+    feedsRequired: reqFeeds,
+    feedClicksSinceReset: 0,
+    costResetEndsAt: null,
+    levelFeedsCompleted: false,
+    breedingEndsAt: null,
+    breedingNextLevel: null,
+    lastBreedingEggAt: null,
+    staked: false,
+    stakeRatePerHour: 0,
+    sizeTier: 'NORMAL',
+    xl: false,
+    skillLevel: 1,
+    trainingLevel: 0,
+    powerRating: RARITY_STYLE[rarity].basePower,
+    unlockedAt: nowTs,
+  };
+}
 
 export const GOD_PATRONS: Record<GodPatronId, { name: string; title: string; color: string }> = {
   anubis: { name: 'أنوبيس', title: 'حارس المعبد', color: '#f59e0b' },
@@ -1550,7 +1640,8 @@ export function createInitialGameState(): GameState {
     stars: 12,
     duckGold: 4,
     dmdTotal: 0,
-    breedingEggs: 2,
+    breedingEggs: 0,
+    luckyBreedingEggs: [],
     ducks: starterDragons,
     customizedVault: [],
     activeDuckIndex: 0,
@@ -1765,6 +1856,9 @@ export function createInitialGameState(): GameState {
       dailyPassClaimedToday: false,
       autoMergeBoosters: 1,
       hammerBoosters: 1,
+      breedSpeedup6h: 0,
+      breedSpeedup12h: 0,
+      breedSpeedup24h: 0,
     },
     activeBuffs: {
       duelFuryUntil: 0,

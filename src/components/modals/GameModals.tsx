@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BellRing,
   Crown,
   Gift,
   Lock,
@@ -13,7 +14,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CompetitionParticipantEntry, GameState } from '../../types/game';
+import { CompetitionParticipantEntry, GameState, LocalNotificationPrefs } from '../../types/game';
 import {
   ACTIVE_SEASON,
   BATTLE_PASS_LEVELS,
@@ -63,6 +64,10 @@ interface GameModalsProps {
   onToggleDragonMotion?: () => void;
   onBackToTitle: () => void;
   isTelegramVerified?: boolean;
+  localNotifPermission?: 'granted' | 'denied' | 'default' | 'unsupported';
+  onRequestNotificationPermission?: () => Promise<unknown> | void;
+  onUpdateNotificationPrefs?: (patch: Partial<LocalNotificationPrefs>) => void;
+  onSendTestNotification?: () => Promise<unknown> | void;
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
@@ -82,6 +87,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onToggleHaptics,
   onBackToTitle,
   isTelegramVerified = false,
+  localNotifPermission = 'default',
+  onRequestNotificationPermission,
+  onUpdateNotificationPrefs,
+  onSendTestNotification,
 }) => {
   const [passTab, setPassTab] = useState<'SEASON' | 'DAILY'>(passInitialTab);
   const [walletTab, setWalletTab] = useState<'AMF' | 'GOLD'>('AMF');
@@ -644,19 +653,118 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 </span>
               </button>
 
+              {(() => {
+                const prefs: LocalNotificationPrefs = {
+                  enabled: state.notificationPrefs?.enabled !== false,
+                  auctions: state.notificationPrefs?.auctions !== false,
+                  feeding: state.notificationPrefs?.feeding !== false,
+                  events: state.notificationPrefs?.events !== false,
+                  tasks: state.notificationPrefs?.tasks !== false,
+                };
+                const categories: Array<{
+                  key: 'auctions' | 'feeding' | 'events' | 'tasks';
+                  label: string;
+                }> = [
+                  { key: 'auctions', label: 'مزايدات التنانين' },
+                  { key: 'feeding', label: 'تجدد وقت الإطعام' },
+                  { key: 'events', label: 'الأحداث المباشرة' },
+                  { key: 'tasks', label: 'المهام اليومية' },
+                ];
+                return (
+                  <div className="rounded-2xl bg-slate-900 border border-amber-400/30 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <BellRing
+                          className={`w-4 h-4 shrink-0 ${
+                            prefs.enabled ? 'text-amber-300' : 'text-slate-500'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white">
+                            إشعارات الدفع المحلية وتيليجرام
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {localNotifPermission === 'granted'
+                              ? 'إذن النظام مفعّل ✓'
+                              : localNotifPermission === 'denied'
+                                ? 'الإشعارات المحلية محظورة (تنبيهات تيليجرام نشطة)'
+                                : 'اضغط تفعيل لمنح إذن التنبيه خارج التطبيق'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!prefs.enabled && onRequestNotificationPermission) {
+                            void onRequestNotificationPermission();
+                          } else if (onUpdateNotificationPrefs) {
+                            onUpdateNotificationPrefs({ enabled: !prefs.enabled });
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 cursor-pointer border ${
+                          prefs.enabled
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}
+                      >
+                        {prefs.enabled ? 'مُفعّل' : 'مُتوقف'}
+                      </button>
+                    </div>
+
+                    {prefs.enabled && onUpdateNotificationPrefs && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {categories.map((cat) => {
+                          const active = prefs[cat.key];
+                          return (
+                            <button
+                              key={cat.key}
+                              type="button"
+                              onClick={() => onUpdateNotificationPrefs({ [cat.key]: !active })}
+                              className={`px-2.5 py-1.5 rounded-xl border text-[10.5px] font-bold flex items-center justify-between cursor-pointer ${
+                                active
+                                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                                  : 'bg-slate-800/70 border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              <span>{cat.label}</span>
+                              <span>{active ? '✓' : '—'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      {localNotifPermission !== 'granted' && onRequestNotificationPermission && (
+                        <button
+                          type="button"
+                          onClick={() => void onRequestNotificationPermission()}
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] cursor-pointer"
+                        >
+                          منح إذن الإشعارات 🔔
+                        </button>
+                      )}
+                      {onSendTestNotification && (
+                        <button
+                          type="button"
+                          onClick={() => void onSendTestNotification()}
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-[11px] cursor-pointer"
+                        >
+                          إرسال إشعار تجريبي
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="rounded-2xl bg-slate-900 border border-sky-500/30 p-3 flex items-center justify-between text-xs">
                 <span className="font-black text-white flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-sky-400" />
-                  <span>حالة الحساب والربط</span>
+                  <span>حالة الحفظ في المتصفح</span>
                 </span>
-                <span
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                    isTelegramVerified
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : 'bg-slate-800 text-slate-300 border border-slate-700'
-                  }`}
-                >
-                  {isTelegramVerified ? 'تيليجرام موثق ✓' : 'جلسة محلية'}
+                <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                  حفظ محلي نشط ✓
                 </span>
               </div>
 
@@ -669,7 +777,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               </button>
               <div className="w-full py-2.5 px-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>بياناتك وتقدمك محفوظة تلقائياً ✓</span>
+                <span>نقاطك وتقدمك محفوظة محلياً في المتصفح ✓</span>
               </div>
             </div>
           </div>

@@ -27,12 +27,20 @@ import {
   getTraderDealStarCost,
 } from '../../utils/economyEngine';
 import { openExternalLink, shareViaTelegram, triggerTelegramHaptic } from '../../utils/telegram';
+import { AdChainCarousel } from '../ads/AdChainCarousel';
+import { AdChainSnapshot } from '../../services/adsgramService';
 
 interface TasksTabProps {
   state: GameState;
   leaderboardPlayers?: PlayerLeaderboardEntry[];
   feedChallenges?: PlayerLeaderboardEntry[];
   currentUid?: string | null;
+  adChain?: AdChainSnapshot | null;
+  adChainLoading?: boolean;
+  adChainBusyIndex?: number | null;
+  onWatchAdChainSlot?: (adIndex: number) => void;
+  onClaimAdChainSlot?: (adIndex: number) => void;
+  onRefreshAdChain?: () => void;
   onSwitchTab: (tab: MainTab) => void;
   onBuyTraderDeal: () => void;
   onClaimDailyTask: (taskId: string) => void;
@@ -77,13 +85,18 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   leaderboardPlayers = [],
   feedChallenges = [],
   currentUid = null,
+  adChain = null,
+  adChainLoading = false,
+  adChainBusyIndex = null,
+  onWatchAdChainSlot,
+  onClaimAdChainSlot,
+  onRefreshAdChain,
   onSwitchTab,
   onBuyTraderDeal,
   onClaimDailyTask,
   onClaimDailyLevelReward,
   onFlipCoin,
   onClaimHonorPack,
-  onClaimWatchBonus,
   onClaimAchievement,
   onClaimHeartMilestone,
   onClaimSocial,
@@ -480,32 +493,17 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 </div>
               );
             })()}
-
-            <div className="bg-[#181b24] border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
-              <div>
-                <h4 className="text-sm font-black text-white">
-                  شاهد إعلان اختياري ({state.treasury.adsWatchedToday}/{state.treasury.maxAdsPerDay})
-                </h4>
-                <p className="text-xs text-emerald-400 font-mono-num font-bold mt-1">
-                  +{ECONOMY_LIMITS.AD_ENERGY_REWARD} طعام فوري 🍖
-                </p>
-              </div>
-              <button
-                disabled={state.treasury.adsWatchedToday >= state.treasury.maxAdsPerDay}
-                onClick={() => {
-                  soundFX.playClaim();
-                  onClaimWatchBonus();
-                }}
-                className={`w-full min-h-[42px] px-4 py-2 rounded-xl font-black text-xs ${
-                  state.treasury.adsWatchedToday >= state.treasury.maxAdsPerDay
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400 cursor-pointer'
-                }`}
-              >
-                {state.treasury.adsWatchedToday >= state.treasury.maxAdsPerDay ? 'اكتمل اليوم' : 'مشاهدة الآن'}
-              </button>
-            </div>
           </div>
+
+          <AdChainCarousel
+            adChain={adChain}
+            loading={adChainLoading}
+            busyIndex={adChainBusyIndex}
+            hasDragonLoverPass={state.battlePass.premiumUnlocked}
+            onWatchSlot={(idx) => onWatchAdChainSlot?.(idx)}
+            onClaimSlot={(idx) => onClaimAdChainSlot?.(idx)}
+            onRetryLoad={onRefreshAdChain}
+          />
 
           {/* COLLECT HEARTS (02:54-02:56) */}
           <div className="bg-[#181b24] border border-slate-800 rounded-2xl p-4">

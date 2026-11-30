@@ -1,14 +1,16 @@
-import { Duck, DuckSkinId, GameState } from '../types/game';
+import { BreedingSpeedupTier, Duck, DuckSkinId, GameState, LuckyBreedingEgg, Rarity } from '../types/game';
 import {
   RARITY_ORDER,
   RARITY_STYLE,
   SKIN_CATALOG,
   checkSlotUnlockEligibility,
+  createLv1DragonForRarity,
   getDragonSlotMeta,
   getDragonVaultDmdPrice,
   getFeedCost,
 } from '../data/gameData';
 import {
+  BREEDING_SPEEDUP_MS,
   ECONOMY_LIMITS,
   RELIC_FORGE_CATALOG,
   SQUAD_TALENT_CATALOG,
@@ -16,6 +18,7 @@ import {
   clampCustomLevel,
   createInitialCoopProgress,
   getCumulativeDmdAtCustomLevel,
+  getDragonBreedingCost,
   getDragonTrainingCost,
   getFirstUnlockedDragonIndex,
   getLevelRequiredFeeds,
@@ -207,15 +210,28 @@ export function reduceDragonAction(
           },
         };
       }
+      const breedingCost = getDragonBreedingCost(
+        target.level,
+        target.rarity,
+        resolveDragonSize(target)
+      );
+      if (prev.corn < breedingCost) {
+        return reject(
+          prev,
+          `تحتاج ${breedingCost.toLocaleString()} طعام تنين لرسوم التزاوج (لديك ${prev.corn.toLocaleString()})!`
+        );
+      }
       const nextState: GameState = {
         ...prev,
+        corn: prev.corn - breedingCost,
+        treasury: withBurnedEnergy(prev.treasury, breedingCost),
         ducks: prev.ducks.map((d) =>
           d.id === action.duckId
             ? {
                 ...d,
                 breedingEndsAt: nowTs + ECONOMY_LIMITS.BREEDING_DURATION_MS,
                 breedingNextLevel: d.level + 1,
-                lastBreedingEggAt: nowTs,
+                lastBreedingEggAt: null,
               }
             : d
         ),
@@ -225,9 +241,242 @@ export function reduceDragonAction(
         receipt: {
           ok: true,
           stateChanged: true,
+          actualCornDelta: -breedingCost,
           sound: 'godConfirm',
           haptic: 'success',
-          message: `❤️ بدأت بوابة التزاوج 24 ساعة للانتقال إلى LVL ${target.level + 1} (بيضة كل 15 دقيقة)!`,
+          message: `❤️ تم دفع ${breedingCost.toLocaleString()} طعام وبدأت مدة التزاوج 24 ساعة للتطوير إلى LVL ${target.level + 1}!`,
+        },
+      };
+    }
+
+    case 'USE_BREEDING_SPEEDUP': {
+      const target = prev.ducks.find((d) => d.id === action.duckId);
+      if (!target) return reject(prev);
+      if (isDragonSlotLocked(target, prev.unlockedSlots)) {
+        return reject(prev, 'هذا التنين في خانة مقفلة! افتح الخانة أولاً لاستخدامه.');
+      }
+      if (!target.breedingEndsAt || target.breedingEndsAt <= nowTs) {
+        return reject(prev, 'هذا التنين لا يمر بعملية تزاوج حالياً!');
+      }
+      const tier: BreedingSpeedupTier = action.tier;
+      const statKey =
+        tier === '24H' ? 'breedSpeedup24h' : tier === '12H' ? 'breedSpeedup12h' : 'breedSpeedup6h';
+      const stock = prev.stats[statKey] ?? 0;
+      const hoursLabel = tier === '24H' ? 24 : tier === '12H' ? 12 : 6;
+      if (stock < 1) {
+        return reject(
+          prev,
+          `لا توجد لديك حبة تسريع ${hoursLabel} ساعات! احصل عليها من الأحداث أو الإعلانات.`
+        );
+      }
+
+      const reduceMs = BREEDING_SPEEDUP_MS[tier];
+      const nextEndsAt = target.breedingEndsAt - reduceMs;
+      const tierScale = getPlayerTier(prev);
+
+      if (nextEndsAt <= nowTs) {
+        const nextLv = Math.min(target.maxLevel, target.breedingNextLevel ?? target.level + 1);
+        const newLuckyEgg: LuckyBreedingEgg = {
+          id: `lbe_${nowTs}_${Math.random().toString(36).slice(2, 7)}`,
+          parentRarity: target.rarity,
+          parentName: target.name,
+          earnedAt: nowTs,
+        };
+        const nextState: GameState = {
+          ...prev,
+          luckyBreedingEggs: [...(prev.luckyBreedingEggs ?? []), newLuckyEgg],
+          ducks: prev.ducks.map((d) =>
+            d.id === action.duckId
+              ? {
+                  ...d,
+                  level: nextLv,
+                  feedsProgress: 0,
+                  feedsRequired: getLevelRequiredFeeds(nextLv),
+                  levelFeedsCompleted: false,
+                  feedClicksSinceReset: 0,
+                  costResetEndsAt: null,
+                  breedingEndsAt: null,
+                  breedingNextLevel: null,
+                  lastBreedingEggAt: null,
+                  powerRating: d.powerRating + (30 + nextLv * 15),
+                  feedCost: getFeedCost(nextLv, d.rarity, tierScale, 0, d),
+                }
+              : d
+          ),
+          stats: {
+            ...prev.stats,
+            [statKey]: Math.max(0, stock - 1),
+          },
+        };
+        return {
+          nextState,
+          receipt: {
+            ok: true,
+            stateChanged: true,
+            sound: 'levelUp',
+            haptic: 'success',
+            message: `⚡ اكتمل التزاوج فوراً لـ ${target.name} (LVL ${nextLv}) واستلمت بيضة حظ 🥚✨!`,
+          },
+        };
+      }
+
+      const remainingHours = Math.max(1, Math.ceil((nextEndsAt - nowTs) / 3600000));
+      const nextState: GameState = {
+        ...prev,
+        ducks: prev.ducks.map((d) =>
+          d.id === action.duckId ? { ...d, breedingEndsAt: nextEndsAt } : d
+        ),
+        stats: {
+          ...prev.stats,
+          [statKey]: Math.max(0, stock - 1),
+        },
+      };
+      return {
+        nextState,
+        receipt: {
+          ok: true,
+          stateChanged: true,
+          sound: 'claim',
+          haptic: 'light',
+          message: `⏳ تم استخدام مسرّع ${hoursLabel} ساعات! الوقت المتبقي ≈ ${remainingHours} ساعة.`,
+        },
+      };
+    }
+
+    case 'HATCH_LUCKY_BREEDING_EGG': {
+      const eggs = prev.luckyBreedingEggs ?? [];
+      const targetEgg = eggs.find((e) => e.id === action.eggId);
+      if (!targetEgg) {
+        return reject(prev, 'لم يتم العثور على بيضة الحظ!');
+      }
+
+      const remainingEggs = eggs.filter((e) => e.id !== action.eggId);
+      const roll = Math.random();
+      const parentIdx = Math.max(0, RARITY_ORDER.indexOf(targetEgg.parentRarity));
+      const playerTier = getPlayerTier(prev);
+
+      let nextCorn = prev.corn;
+      let nextStars = prev.stars;
+      let nextTreasury = prev.treasury;
+      let nextDucks = prev.ducks;
+      let nextActiveIdx = prev.activeDuckIndex;
+      let cornDelta = 0;
+      let starsDelta = 0;
+      let prizeTitle = '';
+      let prizeKind: 'FOOD' | 'DRAGON' | 'STARS' = 'FOOD';
+      let hatchedRarity: Rarity | undefined;
+      let hatchedSkin: DuckSkinId | undefined;
+      let hatchedDragonName: string | undefined;
+
+      if (roll < 0.5) {
+        // 50%: Direct Food (1,000 to 10,000 randomly)
+        const foodReward = 1000 + Math.floor(Math.random() * 9001);
+        nextCorn = prev.corn + foodReward;
+        cornDelta = foodReward;
+        nextTreasury = {
+          ...prev.treasury,
+          energyEarnedToday: (prev.treasury.energyEarnedToday ?? 0) + foodReward,
+        };
+        prizeKind = 'FOOD';
+        prizeTitle = `🍖 +${foodReward.toLocaleString()} طعام تنين مباشر!`;
+      } else if (roll < 0.65) {
+        // 15%: Level 1 dragon of same rarity
+        const rewardRarity = targetEgg.parentRarity;
+        const newDragon = createLv1DragonForRarity(rewardRarity, nowTs, playerTier);
+        nextDucks = normalizeDragonSlots([...prev.ducks, newDragon], prev.unlockedSlots);
+        const foundIdx = nextDucks.findIndex((d) => d.id === newDragon.id);
+        if (foundIdx >= 0 && !isDragonSlotLocked(nextDucks[foundIdx], prev.unlockedSlots)) {
+          nextActiveIdx = foundIdx;
+        }
+        prizeKind = 'DRAGON';
+        hatchedRarity = rewardRarity;
+        hatchedSkin = newDragon.skin;
+        hatchedDragonName = newDragon.name;
+        prizeTitle = `🐉 تنين مستوى 1 (${RARITY_STYLE[rewardRarity].labelAr})!`;
+      } else if (roll < 0.95) {
+        // 30%: Level 1 dragon 1 rarity tier lower (or 10 stars if COMMON)
+        if (parentIdx <= 0) {
+          nextStars = prev.stars + 10;
+          starsDelta = 10;
+          nextTreasury = withEarnedStars(prev.treasury, 10);
+          prizeKind = 'STARS';
+          prizeTitle = '⭐ +10 نجوم (مكافأة بيضة التنين العادي)!';
+        } else {
+          const lowerRarity = RARITY_ORDER[parentIdx - 1];
+          const newDragon = createLv1DragonForRarity(lowerRarity, nowTs, playerTier);
+          nextDucks = normalizeDragonSlots([...prev.ducks, newDragon], prev.unlockedSlots);
+          const foundIdx = nextDucks.findIndex((d) => d.id === newDragon.id);
+          if (foundIdx >= 0 && !isDragonSlotLocked(nextDucks[foundIdx], prev.unlockedSlots)) {
+            nextActiveIdx = foundIdx;
+          }
+          prizeKind = 'DRAGON';
+          hatchedRarity = lowerRarity;
+          hatchedSkin = newDragon.skin;
+          hatchedDragonName = newDragon.name;
+          prizeTitle = `🐉 تنين مستوى 1 (${RARITY_STYLE[lowerRarity].labelAr})!`;
+        }
+      } else {
+        // 5%: Level 1 dragon 1 rarity tier higher (or 1,000 stars if LEGENDARY / خرافي)
+        if (parentIdx >= RARITY_ORDER.length - 1) {
+          nextStars = prev.stars + 1000;
+          starsDelta = 1000;
+          nextTreasury = withEarnedStars(prev.treasury, 1000);
+          prizeKind = 'STARS';
+          prizeTitle = '🌟 +1,000 نجمة كبرى (مكافأة التنين الخرافي)!';
+        } else {
+          const higherRarity = RARITY_ORDER[parentIdx + 1];
+          const newDragon = createLv1DragonForRarity(higherRarity, nowTs, playerTier);
+          nextDucks = normalizeDragonSlots([...prev.ducks, newDragon], prev.unlockedSlots);
+          const foundIdx = nextDucks.findIndex((d) => d.id === newDragon.id);
+          if (foundIdx >= 0 && !isDragonSlotLocked(nextDucks[foundIdx], prev.unlockedSlots)) {
+            nextActiveIdx = foundIdx;
+          }
+          prizeKind = 'DRAGON';
+          hatchedRarity = higherRarity;
+          hatchedSkin = newDragon.skin;
+          hatchedDragonName = newDragon.name;
+          prizeTitle = `🐉 تنين مستوى 1 نادر الصعود (${RARITY_STYLE[higherRarity].labelAr})!`;
+        }
+      }
+
+      const nextState: GameState = {
+        ...prev,
+        corn: nextCorn,
+        stars: nextStars,
+        treasury: nextTreasury,
+        ducks: nextDucks,
+        activeDuckIndex: nextActiveIdx,
+        luckyBreedingEggs: remainingEggs,
+        stats: {
+          ...prev.stats,
+          totalEggsHatched: prev.stats.totalEggsHatched + 1,
+        },
+      };
+
+      return {
+        nextState,
+        receipt: {
+          ok: true,
+          stateChanged: true,
+          actualCornDelta: cornDelta,
+          actualStarsDelta: starsDelta,
+          sound: 'chestOpen',
+          haptic: 'success',
+          message: `🥚 فقست بيضة الحظ: ${prizeTitle}`,
+          extra: {
+            hatchOutcome: {
+              eggId: targetEgg.id,
+              parentName: targetEgg.parentName,
+              parentRarity: targetEgg.parentRarity,
+              prizeKind,
+              prizeTitle,
+              cornDelta,
+              starsDelta,
+              hatchedRarity,
+              hatchedSkin,
+              hatchedDragonName,
+            },
+          },
         },
       };
     }

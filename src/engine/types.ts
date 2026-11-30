@@ -3,10 +3,12 @@ import {
   AllianceJoinConditions,
   AllianceTechId,
   AllianceVisibility,
+  BreedingSpeedupTier,
   DuckAuraId,
   DuckGearId,
   DuckSkinId,
   GameState,
+  LocalNotificationPrefs,
   Rarity,
   RewardBundle,
   SquadTalentKey,
@@ -67,6 +69,8 @@ export type CentralGameAction =
   | { type: 'SELECT_DUCK'; index: number }
   | { type: 'FEED_DUCK'; duckId: string; comboMultiplier?: number; isCrit?: boolean }
   | { type: 'START_BREEDING'; duckId: string }
+  | { type: 'USE_BREEDING_SPEEDUP'; duckId: string; tier: BreedingSpeedupTier }
+  | { type: 'HATCH_LUCKY_BREEDING_EGG'; eggId: string }
   | { type: 'UPGRADE_XL_EGGS'; duckId: string }
   | { type: 'UPGRADE_STAR_CUSTOMIZATION'; duckId: string; steps?: number }
   | { type: 'UPGRADE_DUCK_SKILL'; duckId: string }
@@ -164,7 +168,14 @@ export type CentralGameAction =
   | { type: 'ROTATE_WEEKEND_EVENT' }
   | { type: 'ACTIVATE_GOD'; godId: string; payWith: 'gold' | 'stars' }
   | { type: 'BUY_STORE_PACKAGE'; packageId: string }
-  | { type: 'WATCH_REWARDED_AD'; kind: 'energy' | 'stars' | 'eggs' }
+  | { type: 'WATCH_REWARDED_AD'; kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup' }
+  | {
+      type: 'GRANT_AD_CHAIN_REWARD';
+      adIndex: number;
+      food: number;
+      eggs: number;
+      speedupTier?: BreedingSpeedupTier | null;
+    }
   | { type: 'SELL_OWN_DRAGON'; duckId: string; cornPrice: number }
   | { type: 'BARTER_TRADE'; tradeType: 'CORN_TO_STARS' | 'STARS_TO_CORN' | 'CORN_TO_GOLD' }
   | { type: 'BUY_TRADER_DEAL' }
@@ -188,4 +199,6 @@ export type CentralGameAction =
   | { type: 'TOGGLE_WALLET_CONNECT' }
   | { type: 'TOGGLE_MUTE' }
   | { type: 'TOGGLE_HAPTICS' }
-  | { type: 'TOGGLE_DRAGON_MOTION' };
+  | { type: 'TOGGLE_DRAGON_MOTION' }
+  | { type: 'TOGGLE_FOLLOW_AUCTION'; auctionId: string; follow?: boolean }
+  | { type: 'UPDATE_NOTIFICATION_PREFS'; prefs: Partial<LocalNotificationPrefs> };

@@ -3,6 +3,7 @@ export interface TelegramWebAppUser {
   first_name?: string;
   last_name?: string;
   username?: string;
+  displayName?: string;
   language_code?: string;
   is_premium?: boolean;
 }
@@ -13,17 +14,31 @@ interface TelegramHapticFeedback {
   selectionChanged?: () => void;
 }
 
+interface TelegramPopupButton {
+  id?: string;
+  type?: 'default' | 'ok' | 'close' | 'cancel' | 'destructive';
+  text?: string;
+}
+
+interface TelegramPopupParams {
+  title?: string;
+  message: string;
+  buttons?: TelegramPopupButton[];
+}
+
 interface TelegramWebAppInstance {
   initData?: string;
   initDataUnsafe?: {
     user?: TelegramWebAppUser;
     start_param?: string;
   };
+  version?: string;
   platform?: string;
   colorScheme?: 'light' | 'dark';
   viewportHeight?: number;
   viewportStableHeight?: number;
   isExpanded?: boolean;
+  isActive?: boolean;
   ready?: () => void;
   expand?: () => void;
   disableVerticalSwipes?: () => void;
@@ -31,6 +46,8 @@ interface TelegramWebAppInstance {
   setBackgroundColor?: (color: string) => void;
   openTelegramLink?: (url: string) => void;
   openLink?: (url: string) => void;
+  showAlert?: (message: string, callback?: () => void) => void;
+  showPopup?: (params: TelegramPopupParams, callback?: (buttonId: string) => void) => void;
   onEvent?: (eventType: string, callback: () => void) => void;
   offEvent?: (eventType: string, callback: () => void) => void;
   HapticFeedback?: TelegramHapticFeedback;
@@ -131,52 +148,6 @@ export function getOrCreatePreviewTelegramId(): number {
   }
 }
 
-export async function verifyTelegramSession(): Promise<{
-  verified: boolean;
-  reason?: string;
-  user?: TelegramWebAppUser;
-  telegramIdHash?: string;
-  publicId?: string;
-}> {
-  const initData = getTelegramRawInitData();
-  const claimedId = getTgApp()?.initDataUnsafe?.user?.id || getOrCreatePreviewTelegramId();
-  try {
-    const res = await fetch('/api/telegram/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ initData: initData || 'tamer_session_init', claimedTelegramId: claimedId }),
-    });
-    if (!res.ok) {
-      return { verified: false, reason: `HTTP_${res.status}` };
-    }
-    const data = (await res.json()) as {
-      verified?: boolean;
-      reason?: string;
-      sessionToken?: string;
-      publicId?: string;
-      telegramIdHash?: string;
-      user?: TelegramWebAppUser;
-    };
-    if (data.verified && data.sessionToken) {
-      const { setVerifiedSessionAuth } = await import('./cryptoVault');
-      setVerifiedSessionAuth({
-        token: data.sessionToken,
-        publicId: data.publicId,
-        telegramIdHash: data.telegramIdHash,
-      });
-    }
-    return {
-      verified: Boolean(data.verified),
-      reason: data.reason,
-      user: data.user,
-      telegramIdHash: data.telegramIdHash,
-      publicId: data.publicId,
-    };
-  } catch {
-    return { verified: false, reason: 'NETWORK_ERROR' };
-  }
-}
-
 let telegramHapticsEnabled = true;
 
 export function setTelegramHapticsEnabled(enabled: boolean): void {
@@ -198,6 +169,166 @@ export function triggerTelegramHaptic(
   } catch {
     // Ignore unsupported platform haptics
   }
+}
+
+export type TelegramLaunchTarget = 'AUCTIONS' | 'SWARM' | 'DUCKS' | 'TASKS' | 'ARENA' | null;
+
+export function showTelegramAlert(message: string): boolean {
+  const tg = getTgApp();
+  if (!tg?.showAlert) return false;
+  try {
+    tg.showAlert(message.slice(0, 200));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function showTelegramPopup(
+  params: TelegramPopupParams,
+  onSelect?: (buttonId: string) => void
+): boolean {
+  const tg = getTgApp();
+  if (!tg?.showPopup) return false;
+  try {
+    tg.showPopup(
+      {
+        title: params.title?.slice(0, 64),
+        message: params.message.slice(0, 256),
+        buttons: params.buttons,
+      },
+      onSelect
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isTelegramAppActive(): boolean {
+  const tg = getTgApp();
+  if (typeof tg?.isActive === 'boolean') {
+    return tg.isActive;
+  }
+  if (typeof document !== 'undefined') {
+    return document.visibilityState !== 'hidden';
+  }
+  return true;
+}
+
+export function subscribeTelegramLifecycle(handlers: {
+  onActivated?: () => void;
+  onDeactivated?: () => void;
+}): () => void {
+  const tg = getTgApp();
+  const handleActivated = () => handlers.onActivated?.();
+  const handleDeactivated = () => handlers.onDeactivated?.();
+
+  try {
+    tg?.onEvent?.('activated', handleActivated);
+    tg?.onEvent?.('deactivated', handleDeactivated);
+  } catch {
+    // Ignore older Telegram clients without lifecycle events
+  }
+
+  const handleVisibility = () => {
+    if (document.visibilityState === 'hidden') {
+      handlers.onDeactivated?.();
+    } else if (document.visibilityState === 'visible') {
+      handlers.onActivated?.();
+    }
+  };
+  const handlePageHide = () => handlers.onDeactivated?.();
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', handlePageHide);
+  }
+
+  return () => {
+    try {
+      tg?.offEvent?.('activated', handleActivated);
+      tg?.offEvent?.('deactivated', handleDeactivated);
+    } catch {
+      // Ignore cleanup errors
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', handlePageHide);
+    }
+  };
+}
+
+export function getTelegramLaunchTarget(): TelegramLaunchTarget {
+  const rawStart = getTelegramStartParam().trim().toLowerCase();
+  let queryParam = '';
+  if (typeof window !== 'undefined') {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      queryParam = (
+        qs.get('tgWebAppStartParam') ||
+        qs.get('startapp') ||
+        qs.get('tab') ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+    } catch {
+      queryParam = '';
+    }
+  }
+  const token = rawStart || queryParam;
+  if (!token) return null;
+  if (
+    token === 'dragon_auctions' ||
+    token === 'auctions' ||
+    token === 'auction' ||
+    token === 'market' ||
+    token.startsWith('auc_')
+  ) {
+    return 'AUCTIONS';
+  }
+  if (token === 'swarm' || token === 'alliance' || token === 'gods') {
+    return 'SWARM';
+  }
+  if (token === 'ducks' || token === 'feed' || token === 'feeding') {
+    return 'DUCKS';
+  }
+  if (token === 'tasks' || token === 'events' || token === 'missions') {
+    return 'TASKS';
+  }
+  if (token === 'arena' || token === 'tournament') {
+    return 'ARENA';
+  }
+  return null;
+}
+
+export function buildTelegramDeepLink(
+  target: 'AUCTIONS' | 'SWARM' | 'DUCKS' | 'TASKS' | 'ARENA' = 'AUCTIONS'
+): string {
+  if (typeof window === 'undefined') return 'https://t.me';
+  const paramMap: Record<'AUCTIONS' | 'SWARM' | 'DUCKS' | 'TASKS' | 'ARENA', string> = {
+    AUCTIONS: 'dragon_auctions',
+    SWARM: 'swarm',
+    DUCKS: 'ducks',
+    TASKS: 'tasks',
+    ARENA: 'arena',
+  };
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('tgWebAppStartParam', paramMap[target]);
+    return url.toString();
+  } catch {
+    return window.location.href;
+  }
+}
+
+export function buildTelegramAuctionDeepLink(): string {
+  return buildTelegramDeepLink('AUCTIONS');
 }
 
 export function shareViaTelegram(text: string, url: string): boolean {

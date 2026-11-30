@@ -34,6 +34,7 @@ import {
   isDragonSlotLocked,
   normalizeDragonSlots,
 } from '../utils/economyEngine';
+import { normalizeNotificationPrefs } from '../utils/localNotifications';
 import {
   CentralActionContext,
   CentralActionOutcome,
@@ -419,10 +420,32 @@ export function reduceTasksArenaAction(
           ? withEarnedEnergy(prev, ECONOMY_LIMITS.AD_ENERGY_REWARD)
           : { corn: prev.corn, finalGain: 0, damped: false, treasury: prev.treasury };
 
+      let speedupStatKey: 'breedSpeedup6h' | 'breedSpeedup12h' | 'breedSpeedup24h' | null = null;
+      let speedupLabel = '';
+      if (action.kind === 'breed_speedup') {
+        const roll = Math.random();
+        if (roll < 0.65) {
+          speedupStatKey = 'breedSpeedup6h';
+          speedupLabel = '+1 حبة تسريع التزاوج (6 ساعات) ⏳';
+        } else if (roll < 0.90) {
+          speedupStatKey = 'breedSpeedup12h';
+          speedupLabel = '+1 حبة تسريع التزاوج (12 ساعة) ⏳';
+        } else {
+          speedupStatKey = 'breedSpeedup24h';
+          speedupLabel = '+1 حبة تسريع التزاوج (24 ساعة) ⚡';
+        }
+      }
+
       const nextState: GameState = {
         ...prev,
         corn: energyGrant.corn,
         eggQueue: action.kind === 'eggs' ? ['egg_1', ...prev.eggQueue] : prev.eggQueue,
+        stats: speedupStatKey
+          ? {
+              ...prev.stats,
+              [speedupStatKey]: (prev.stats[speedupStatKey] ?? 0) + 1,
+            }
+          : prev.stats,
         treasury: {
           ...energyGrant.treasury,
           reserveUsd: energyGrant.treasury.reserveUsd + reserveShare,
@@ -435,7 +458,9 @@ export function reduceTasksArenaAction(
       const label =
         action.kind === 'energy'
           ? `+${cornDelta} طعام تنين`
-          : `+${ECONOMY_LIMITS.AD_EGGS_REWARD} بيضة تنين`;
+          : action.kind === 'breed_speedup'
+            ? speedupLabel
+            : `+${ECONOMY_LIMITS.AD_EGGS_REWARD} بيضة تنين`;
       return {
         nextState,
         receipt: {
@@ -448,6 +473,65 @@ export function reduceTasksArenaAction(
       };
     }
 
+    case 'GRANT_AD_CHAIN_REWARD': {
+      const foodGain = Math.max(0, Math.round(action.food));
+      const eggsGain = Math.max(0, Math.round(action.eggs));
+      const speedupTier = action.speedupTier ?? null;
+      const speedupKey =
+        speedupTier === '24H'
+          ? 'breedSpeedup24h'
+          : speedupTier === '12H'
+            ? 'breedSpeedup12h'
+            : speedupTier === '6H'
+              ? 'breedSpeedup6h'
+              : null;
+
+      const addedEggs: EggItemType[] = Array.from({ length: eggsGain }, () => 'egg_1');
+      const adRevenue = 0.04;
+      const reserveShare = adRevenue * 0.5;
+      const opsShare = adRevenue * 0.5;
+
+      const nextState: GameState = {
+        ...prev,
+        corn: prev.corn + foodGain,
+        eggQueue: addedEggs.length > 0 ? [...addedEggs, ...prev.eggQueue] : prev.eggQueue,
+        stats: speedupKey
+          ? {
+              ...prev.stats,
+              [speedupKey]: (prev.stats[speedupKey] ?? 0) + 1,
+            }
+          : prev.stats,
+        treasury: {
+          ...prev.treasury,
+          energyEarnedToday: (prev.treasury.energyEarnedToday ?? 0) + foodGain,
+          reserveUsd: prev.treasury.reserveUsd + reserveShare,
+          opsUsd: prev.treasury.opsUsd + opsShare,
+          adRevenueUsd: prev.treasury.adRevenueUsd + adRevenue,
+          adsWatchedToday: prev.treasury.adsWatchedToday + 1,
+        },
+      };
+
+      const parts: string[] = [];
+      if (foodGain > 0) parts.push(`+${foodGain.toLocaleString()} طعام`);
+      if (eggsGain > 0) parts.push(`+${eggsGain} بيضة`);
+      if (speedupTier) {
+        const hoursLabel = speedupTier === '24H' ? '24 ساعة' : speedupTier === '12H' ? '12 ساعة' : '6 ساعات';
+        parts.push(`حبة تسريع تزاوج (${hoursLabel})`);
+      }
+
+      return {
+        nextState,
+        receipt: {
+          ok: true,
+          stateChanged: true,
+          actualCornDelta: foodGain,
+          sound: 'claim',
+          haptic: 'success',
+          message: `مكافأة الإعلان #${action.adIndex}: ${parts.join(' + ')}`,
+        },
+      };
+    }
+
     case 'SELL_OWN_DRAGON': {
       const soldDragon = prev.ducks.find((d) => d.id === action.duckId);
       if (!soldDragon || prev.ducks.length <= 1) return reject(prev);
@@ -455,7 +539,7 @@ export function reduceTasksArenaAction(
         prev.ducks.filter((d) => d.id !== action.duckId),
         prev.unlockedSlots
       );
-      const energyGrant = withEarnedEnergy(prev, action.cornPrice);
+      const energyGrant = withEarnedEnergy(prev, Math.max(1, Math.round(action.cornPrice)), true);
       const safeIdx = Math.min(prev.activeDuckIndex, Math.max(0, remaining.length - 1));
       const nextState: GameState = {
         ...prev,
@@ -1205,6 +1289,49 @@ export function reduceTasksArenaAction(
           dragonMotionEnabled: !(prev.dragonMotionEnabled ?? true),
         },
         receipt: { ok: true, stateChanged: true },
+      };
+    }
+
+    case 'TOGGLE_FOLLOW_AUCTION': {
+      const id = String(action.auctionId || '').trim();
+      if (!id) {
+        return reject(prev, 'معرف المزاد غير صالح.');
+      }
+      const existing = prev.followedAuctionIds ?? [];
+      const isCurrentlyFollowed = existing.includes(id);
+      const nextFollow = typeof action.follow === 'boolean' ? action.follow : !isCurrentlyFollowed;
+      const nextList = nextFollow
+        ? [...existing.filter((x) => x !== id), id].slice(-50)
+        : existing.filter((x) => x !== id);
+      return {
+        nextState: {
+          ...prev,
+          followedAuctionIds: nextList,
+        },
+        receipt: {
+          ok: true,
+          stateChanged: true,
+          haptic: nextFollow ? 'light' : undefined,
+          extra: { following: nextFollow },
+        },
+      };
+    }
+
+    case 'UPDATE_NOTIFICATION_PREFS': {
+      const nextPrefs = normalizeNotificationPrefs({
+        ...normalizeNotificationPrefs(prev.notificationPrefs),
+        ...action.prefs,
+      });
+      return {
+        nextState: {
+          ...prev,
+          notificationPrefs: nextPrefs,
+        },
+        receipt: {
+          ok: true,
+          stateChanged: true,
+          haptic: 'light',
+        },
       };
     }
 

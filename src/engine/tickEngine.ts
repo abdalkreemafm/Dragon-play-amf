@@ -1,8 +1,7 @@
-import { GameState } from '../types/game';
+import { GameState, LuckyBreedingEgg } from '../types/game';
 import { WEEKEND_EVENTS, getFeedCost } from '../data/gameData';
 import {
   ALLIANCE_RESEARCH_CATALOG,
-  ECONOMY_LIMITS,
   appendAllianceLog,
   appendAllianceNotification,
   createInitialTechFunding,
@@ -22,14 +21,7 @@ export function evaluateDeadlineTick(prevRaw: GameState, nowTs: number): GameSta
   const dateChanged = prevRaw.treasury.dailyDateKey !== getLocalDateKey(new Date(nowTs));
   const anyDragonEvent = prevRaw.ducks.some((d) => {
     if (d.costResetEndsAt && nowTs >= d.costResetEndsAt) return true;
-    if (!d.breedingEndsAt) return false;
-    if (nowTs >= d.breedingEndsAt) return true;
-    const anchor = d.lastBreedingEggAt ?? d.breedingEndsAt - ECONOMY_LIMITS.BREEDING_DURATION_MS;
-    return (
-      Math.floor(
-        (Math.min(nowTs, d.breedingEndsAt) - anchor) / ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS
-      ) > 0
-    );
+    return Boolean(d.breedingEndsAt && nowTs >= d.breedingEndsAt);
   });
 
   const tournResetAt = prevRaw.tournament.resetAt ?? nowTs + prevRaw.tournament.resetSeconds * 1000;
@@ -59,7 +51,7 @@ export function evaluateDeadlineTick(prevRaw: GameState, nowTs: number): GameSta
 
   const prev = dateChanged ? syncDailyEconomyState(prevRaw) : prevRaw;
   const playerTier = getPlayerTier(prev);
-  let eggsGainedThisTick = 0;
+  const completedLuckyEggs: LuckyBreedingEgg[] = [];
 
   const updatedDucks = anyDragonEvent
     ? prev.ducks.map((d) => {
@@ -76,41 +68,29 @@ export function evaluateDeadlineTick(prevRaw: GameState, nowTs: number): GameSta
           };
         }
 
-        if (d.breedingEndsAt) {
-          const anchor =
-            d.lastBreedingEggAt ?? d.breedingEndsAt - ECONOMY_LIMITS.BREEDING_DURATION_MS;
-          const effectiveEnd = Math.min(nowTs, d.breedingEndsAt);
-          const newEggs = Math.max(
-            0,
-            Math.floor((effectiveEnd - anchor) / ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS)
-          );
-          if (newEggs > 0) {
-            eggsGainedThisTick += newEggs;
-            changed = true;
-            next = {
-              ...next,
-              lastBreedingEggAt: anchor + newEggs * ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS,
-            };
-          }
-
-          if (nowTs >= d.breedingEndsAt) {
-            const nextLv = Math.min(d.maxLevel, d.breedingNextLevel ?? d.level + 1);
-            changed = true;
-            next = {
-              ...next,
-              level: nextLv,
-              feedsProgress: 0,
-              feedsRequired: getLevelRequiredFeeds(nextLv),
-              levelFeedsCompleted: false,
-              feedClicksSinceReset: 0,
-              costResetEndsAt: null,
-              breedingEndsAt: null,
-              breedingNextLevel: null,
-              lastBreedingEggAt: null,
-              powerRating: d.powerRating + (30 + nextLv * 15),
-              feedCost: getFeedCost(nextLv, d.rarity, playerTier, 0, d),
-            };
-          }
+        if (d.breedingEndsAt && nowTs >= d.breedingEndsAt) {
+          const nextLv = Math.min(d.maxLevel, d.breedingNextLevel ?? d.level + 1);
+          changed = true;
+          completedLuckyEggs.push({
+            id: `lbe_${nowTs}_${d.id}`,
+            parentRarity: d.rarity,
+            parentName: d.name,
+            earnedAt: nowTs,
+          });
+          next = {
+            ...next,
+            level: nextLv,
+            feedsProgress: 0,
+            feedsRequired: getLevelRequiredFeeds(nextLv),
+            levelFeedsCompleted: false,
+            feedClicksSinceReset: 0,
+            costResetEndsAt: null,
+            breedingEndsAt: null,
+            breedingNextLevel: null,
+            lastBreedingEggAt: null,
+            powerRating: d.powerRating + (30 + nextLv * 15),
+            feedCost: getFeedCost(nextLv, d.rarity, playerTier, 0, d),
+          };
         }
 
         return changed ? next : d;
@@ -199,7 +179,10 @@ export function evaluateDeadlineTick(prevRaw: GameState, nowTs: number): GameSta
     pack: nextPack,
     weekendEventIndex: nextEventIndex,
     weekendEventEndsAt: nextEventEndsAt,
-    breedingEggs: (prev.breedingEggs ?? 0) + eggsGainedThisTick,
+    luckyBreedingEggs:
+      completedLuckyEggs.length > 0
+        ? [...(prev.luckyBreedingEggs ?? []), ...completedLuckyEggs]
+        : prev.luckyBreedingEggs,
     ducks: updatedDucks,
     stats:
       cycleBonusMedals > 0

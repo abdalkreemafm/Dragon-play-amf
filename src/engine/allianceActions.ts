@@ -575,7 +575,7 @@ export function reduceAllianceAction(
         lootMultiplier: prepMeta.lootMult,
         participants: [
           {
-            id: 'player_self',
+            id: effectiveCurrentUid || 'player_self',
             name: prev.username,
             role: 'LEADER',
             power: playerEffectivePower,
@@ -630,7 +630,8 @@ export function reduceAllianceAction(
       if (!rally || rally.status === 'RESOLVED') return reject(prev);
       const duck = prev.ducks.find((d) => d.id === action.dragonId);
       if (!duck) return reject(prev);
-      const selfPt = rally.participants.find((pt) => pt.id === 'player_self');
+      const selfUid = effectiveCurrentUid || 'player_self';
+      const selfPt = rally.participants.find((pt) => pt.id === selfUid || pt.id === 'player_self');
       if ((selfPt?.dragons ?? []).some((dr) => dr.id === action.dragonId)) return reject(prev);
 
       const phalanxLv = prev.pack.techLevels?.tech_dragon_phalanx ?? 0;
@@ -650,7 +651,7 @@ export function reduceAllianceAction(
           activeRally: {
             ...rally,
             participants: rally.participants.map((pt) => {
-              if (pt.id !== 'player_self') return pt;
+              if (pt.id !== selfUid && pt.id !== 'player_self') return pt;
               const nextDragons = [...(pt.dragons ?? []), rallyDragon];
               return {
                 ...pt,
@@ -757,7 +758,9 @@ export function reduceAllianceAction(
           activeRally: {
             ...rally,
             participants: rally.participants.map((pt) =>
-              pt.id === 'player_self' ? { ...pt, power: pt.power + boostPower } : pt
+              pt.id === (effectiveCurrentUid || 'player_self') || pt.id === 'player_self'
+                ? { ...pt, power: pt.power + boostPower }
+                : pt
             ),
           },
         },

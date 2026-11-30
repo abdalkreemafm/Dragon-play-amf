@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  BellRing,
   Clock,
   Crown,
   Egg as EggIcon,
@@ -14,8 +15,9 @@ import {
   Sparkles,
   Star,
   TimerReset,
+  Zap,
 } from 'lucide-react';
-import { Duck, GameState, Rarity } from '../../types/game';
+import { BreedingSpeedupTier, Duck, GameState, Rarity } from '../../types/game';
 import {
   ACTIVE_SEASON,
   BATTLE_PASS_LEVELS,
@@ -35,6 +37,7 @@ import {
   ECONOMY_LIMITS,
   clampCustomLevel,
   getCumulativeDmdAtCustomLevel,
+  getDragonBreedingCost,
   getDragonTrainingCost,
   getNextCustomDmdGain,
   getPlayerTier,
@@ -44,8 +47,10 @@ import {
   isDragonSlotLocked,
   resolveDragonSize,
 } from '../../utils/economyEngine';
+import { CentralActionReceipt } from '../../engine/types';
 import { CornIcon, DmdIcon, DragonIllustration, StarIcon } from '../art/DuckArt';
 import { SanctuaryBackdrop } from '../art/SceneBackdrops';
+import { LuckyEggHatchOverlay, LuckyEggHatchOutcome } from '../modals/LuckyEggHatchOverlay';
 import { soundFX } from '../../utils/sound';
 
 interface FloatingParticle {
@@ -65,13 +70,15 @@ interface DucksTabProps {
     isCrit: boolean
   ) => { burnedEnergy: number; tapSteps: number; leveledUp: boolean } | null;
   onStartBreeding: (duckId: string) => void;
+  onUseBreedingSpeedup: (duckId: string, tier: BreedingSpeedupTier) => CentralActionReceipt | void;
+  onHatchLuckyBreedingEgg: (eggId: string) => CentralActionReceipt | void;
   onUpgradeXlWithEggs: (duckId: string) => void;
   onTrainDragon: (duckId: string) => void;
   onUpgradeStarCustomization: (duckId: string, steps?: number) => void;
   onUpgradeDuckSkill: (duckId: string) => void;
   onUnlockSlot: (slotIndex: number) => void;
   onMergeDucks: (duckIds: string[]) => void;
-  onWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs') => void;
+  onWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup') => void;
   onOpenPass: (tab: 'SEASON' | 'DAILY') => void;
   onOpenTasksTab: () => void;
   onOpenDragonAuction: (duckId: string) => void;
@@ -79,6 +86,8 @@ interface DucksTabProps {
   timedBonusReadyIn: number;
   onClaimExtraChest: () => void;
   extraChestReadyIn: number;
+  adChainClaimedCount?: number;
+  onEnableFeedNotifications?: () => Promise<unknown> | void;
 }
 
 function formatHms(ms: number): string {
@@ -121,33 +130,19 @@ const LiveBreedingProgressBar: React.FC<{ breedingEndsAt: number }> = ({ breedin
   );
 };
 
-const LiveEggCycleCountdown: React.FC<{ lastBreedingEggAt: number }> = ({ lastBreedingEggAt }) => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [lastBreedingEggAt]);
-  const rem = Math.max(
-    0,
-    ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS -
-      ((now - lastBreedingEggAt) % ECONOMY_LIMITS.BREEDING_EGG_INTERVAL_MS)
-  );
-  return <>{formatHms(rem).slice(3)}</>;
-};
-
 export const DucksTab: React.FC<DucksTabProps> = ({
   state,
   onSelectDuck,
   onFeedDuck,
   onStartBreeding,
+  onUseBreedingSpeedup,
+  onHatchLuckyBreedingEgg,
   onUpgradeXlWithEggs,
   onTrainDragon,
   onUpgradeStarCustomization,
   onUpgradeDuckSkill,
   onUnlockSlot,
   onMergeDucks,
-  onWatchRewardedAd,
   onOpenPass,
   onOpenTasksTab,
   onOpenDragonAuction,
@@ -155,11 +150,14 @@ export const DucksTab: React.FC<DucksTabProps> = ({
   timedBonusReadyIn,
   onClaimExtraChest,
   extraChestReadyIn,
+  adChainClaimedCount = 0,
+  onEnableFeedNotifications,
 }) => {
   const [subView, setSubView] = useState<'MAIN' | 'CUSTOM' | 'MERGE' | 'VAULT'>('MAIN');
   const [particles, setParticles] = useState<FloatingParticle[]>([]);
   const [comboCount, setComboCount] = useState(0);
   const [feverSecLeft, setFeverSecLeft] = useState(0);
+  const [hatchOutcome, setHatchOutcome] = useState<LuckyEggHatchOutcome | null>(null);
   const [evolvedBurst, setEvolvedBurst] = useState(false);
   const [mergeMode, setMergeMode] = useState<'TO_XL' | 'TO_XXL'>('TO_XL');
   const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
@@ -367,6 +365,11 @@ export const DucksTab: React.FC<DucksTabProps> = ({
   const isBreedingActive = Boolean(activeDuck.breedingEndsAt && activeDuck.breedingEndsAt > renderNow);
   const levelFeedsDone = activeDuck.feedsProgress >= activeDuck.feedsRequired;
   const readyForBreedingGate = !isMaxLevel && levelFeedsDone && !isBreedingActive;
+  const breedingFee = getDragonBreedingCost(activeDuck.level, activeDuck.rarity, activeSize);
+  const luckyEggs = state.luckyBreedingEggs ?? [];
+  const speedup6hCount = state.stats.breedSpeedup6h ?? 0;
+  const speedup12hCount = state.stats.breedSpeedup12h ?? 0;
+  const speedup24hCount = state.stats.breedSpeedup24h ?? 0;
   const xlEggUpgradeCost = getXlEggUpgradeCost(activeDuck.level, activeSize);
   const canUpgradeXlWithEggs =
     activeSize !== 'NORMAL' &&
@@ -573,7 +576,7 @@ export const DucksTab: React.FC<DucksTabProps> = ({
                         <span>تزاوج LVL {activeDuck.level} ← {activeDuck.level + 1}</span>
                       </span>
                       <span className="text-amber-300">
-                        <LiveRemainingHms targetMs={activeDuck.breedingEndsAt} /> · 🥚 {state.breedingEggs ?? 0}
+                        <LiveRemainingHms targetMs={activeDuck.breedingEndsAt} />
                       </span>
                     </div>
                     <div className="h-2.5 w-full rounded-full bg-slate-900/90 overflow-hidden border border-slate-700/80">
@@ -585,13 +588,13 @@ export const DucksTab: React.FC<DucksTabProps> = ({
                     <div className="flex items-center justify-between text-[10px] font-mono-num font-bold drop-shadow">
                       <span className={readyForBreedingGate ? 'text-amber-300 font-black' : 'text-slate-200'}>
                         {readyForBreedingGate
-                          ? `جاهز للتزاوج ← LVL ${activeDuck.level + 1}`
+                          ? `جاهز للتزاوج ← LVL ${activeDuck.level + 1} (${breedingFee.toLocaleString()}⚡)`
                           : isMaxLevel
                             ? `LVL ${activeDuck.level}/5 · مكتمل`
                             : `LVL ${activeDuck.level}/5 · ${levelProgressPct}%`}
                       </span>
                       <span className="text-emerald-300">
-                        {dragonUnlockedDmd}/{dragonMaxDmdPrice} AMF · 🥚 {state.breedingEggs ?? 0}
+                        {dragonUnlockedDmd}/{dragonMaxDmdPrice} AMF{luckyEggs.length > 0 ? ` · 🥚 ${luckyEggs.length}` : ''}
                       </span>
                     </div>
                     <div className="h-2.5 w-full rounded-full bg-slate-900/90 overflow-hidden border border-slate-700/80">
@@ -640,16 +643,39 @@ export const DucksTab: React.FC<DucksTabProps> = ({
                 ) : (
                   <span>إعادة التكلفة: جاهز</span>
                 )}
+                {onEnableFeedNotifications && hasCostResetTimer && (
+                  <button
+                    type="button"
+                    onClick={() => void onEnableFeedNotifications()}
+                    title={
+                      state.notificationPrefs?.enabled !== false && state.notificationPrefs?.feeding !== false
+                        ? 'تنبيه تجدد وقت الإطعام مفعّل'
+                        : 'تفعيل تنبيه تجدد الإطعام'
+                    }
+                    className={`mr-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border text-[9.5px] cursor-pointer ${
+                      state.notificationPrefs?.enabled !== false && state.notificationPrefs?.feeding !== false
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                    }`}
+                  >
+                    <BellRing className="w-3 h-3" />
+                    <span>
+                      {state.notificationPrefs?.enabled !== false && state.notificationPrefs?.feeding !== false
+                        ? 'تنبيه ✓'
+                        : 'ذكّرني'}
+                    </span>
+                  </button>
+                )}
               </span>
               <span className="text-slate-600">·</span>
-              {isBreedingActive && activeDuck.lastBreedingEggAt ? (
-                <span className="text-emerald-300">
-                  🥚 بيضة قادمة: <LiveEggCycleCountdown lastBreedingEggAt={activeDuck.lastBreedingEggAt} />
+              {isBreedingActive && activeDuck.breedingEndsAt ? (
+                <span className="text-rose-300">
+                  ⏳ استخدم حبات التسريع بالأسفل لإنهاء التزاوج وكسب بيضة الحظ 🥚
                 </span>
               ) : (
                 <span className="text-emerald-300">
                   {readyForBreedingGate
-                    ? 'انقر على التنين لبدء التزاوج'
+                    ? `انقر على التنين لبدء التزاوج (${breedingFee.toLocaleString()}⚡)`
                     : isMaxLevel && canCustomAtLv5
                       ? `انقر للترقية ★ (${nextCustomCost}★)`
                       : isMaxLevel
@@ -806,7 +832,140 @@ export const DucksTab: React.FC<DucksTabProps> = ({
                 </div>
               )}
 
-            {/* Optional Instant XL/XXL Egg Upgrade + Auction Sell Option */}
+            {/* Breeding Start Card (Escalating Fee by Level & Rarity) */}
+            {readyForBreedingGate && (
+              <div className="rounded-2xl bg-[#161b28] border border-rose-500/45 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-black text-rose-300 flex items-center gap-1.5">
+                    <Heart className="w-4 h-4 text-rose-400 fill-rose-400" />
+                    <span>تزاوج LVL {activeDuck.level} ← {activeDuck.level + 1} (24 ساعة)</span>
+                  </span>
+                  <span className="font-mono-num font-black text-amber-300">
+                    {breedingFee.toLocaleString()} ⚡
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  رسوم التزاوج التصاعدية حسب المستوى ({activeDuck.level}) والندرة ({rarityStyle.labelAr}). عند اكتمال الـ 24 ساعة ترتقي للتنين وتستلم <strong className="text-amber-300">بيضة حظ 🥚</strong>!
+                </p>
+                <button
+                  type="button"
+                  disabled={state.corn < breedingFee}
+                  onClick={() => onStartBreeding(activeDuck.id)}
+                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition-all ${
+                    state.corn >= breedingFee
+                      ? 'bg-gradient-to-b from-rose-500 to-amber-500 text-slate-950 hover:brightness-105 cursor-pointer shadow'
+                      : 'bg-slate-800 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  <Heart className="w-4 h-4 shrink-0" />
+                  <span className="font-mono-num">
+                    {state.corn >= breedingFee
+                      ? `بدء التزاوج الآن · ${breedingFee.toLocaleString()} طعام`
+                      : `طعام غير كافٍ (${state.corn.toLocaleString()} / ${breedingFee.toLocaleString()})`}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Breeding Speedup Boosters (6h / 12h / 24h) */}
+            {(isBreedingActive || speedup6hCount > 0 || speedup12hCount > 0 || speedup24hCount > 0) && (
+              <div className="rounded-2xl bg-[#161b28] border border-sky-500/35 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-black text-sky-300 flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 text-sky-400" />
+                    <span>معززات تسريع التزاوج</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { tier: '6H' as const, label: '6 ساعات', count: speedup6hCount, tone: 'border-sky-500/40 text-sky-200 bg-sky-500/10' },
+                    { tier: '12H' as const, label: '12 ساعة', count: speedup12hCount, tone: 'border-indigo-500/40 text-indigo-200 bg-indigo-500/10' },
+                    { tier: '24H' as const, label: '24 ساعة', count: speedup24hCount, tone: 'border-amber-400/50 text-amber-200 bg-amber-500/10' },
+                  ].map((item) => {
+                    const usable = isBreedingActive && item.count > 0;
+                    return (
+                      <button
+                        key={item.tier}
+                        type="button"
+                        disabled={!usable}
+                        onClick={() => onUseBreedingSpeedup(activeDuck.id, item.tier)}
+                        className={`min-h-[54px] rounded-xl p-2 border text-center transition-all flex flex-col items-center justify-center ${
+                          usable
+                            ? `${item.tone} hover:brightness-110 cursor-pointer shadow`
+                            : 'bg-slate-900/70 border-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <span className="text-[11px] font-black">{item.label}</span>
+                        <span className="font-mono-num text-[10px] font-extrabold mt-0.5">
+                          المتوفر: {item.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  تأتي حبات التسريع من الأحداث، البطولة، العجلة، وقسم المكافآت في المتجر.
+                </div>
+              </div>
+            )}
+
+            {/* Lucky Breeding Egg Hatching Panel */}
+            {luckyEggs.length > 0 && (
+              <div className="rounded-2xl bg-[#161b28] border border-amber-400/45 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-black text-amber-300 flex items-center gap-1.5">
+                    <EggIcon className="w-4 h-4 text-amber-400" />
+                    <span>بيض الحظ الجاهز للفقس</span>
+                  </span>
+                  <span className="font-mono-num text-[11px] font-black px-2 py-0.5 rounded-lg bg-amber-400/20 text-amber-200">
+                    {luckyEggs.length} بيضة
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {luckyEggs.slice(0, 5).map((egg) => {
+                    const pStyle = RARITY_STYLE[egg.parentRarity] ?? RARITY_STYLE.COMMON;
+                    return (
+                      <div
+                        key={egg.id}
+                        className="rounded-xl bg-slate-900/80 border border-slate-800 p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">
+                            🥚 بيضة حظ · {egg.parentName}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            ندرة الأصل:{' '}
+                            <span className={`font-bold ${pStyle.color}`}>{pStyle.labelAr}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const receipt = onHatchLuckyBreedingEgg(egg.id);
+                            const out = receipt?.extra?.hatchOutcome as LuckyEggHatchOutcome | undefined;
+                            if (out) setHatchOutcome(out);
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-gradient-to-b from-[#facc15] to-[#eab308] text-slate-950 font-black text-xs shrink-0 hover:brightness-105 cursor-pointer shadow"
+                        >
+                          فقس البيضة 🥚
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2 text-[10px] text-slate-300 grid grid-cols-2 gap-1.5">
+                  <div>🍖 50% طعام (1,000–10,000)</div>
+                  <div>🐉 15% تنين نفس الندرة L1</div>
+                  <div>⬇️ 30% أقل ندرة (أو 10★ للعادي)</div>
+                  <div>⬆️ 5% أعلى ندرة (أو 1000★ للخرافي)</div>
+                </div>
+              </div>
+            )}
+
+            {/* Optional Legacy XL/XXL Egg Upgrade + Auction Sell Option */}
             <div className="flex flex-wrap items-center gap-2">
               {canUpgradeXlWithEggs && (
                 <button
@@ -992,18 +1151,15 @@ export const DucksTab: React.FC<DucksTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onWatchRewardedAd('energy')}
-                  disabled={state.treasury.adsWatchedToday >= state.treasury.maxAdsPerDay}
-                  className={`w-full min-h-[44px] p-2.5 rounded-2xl border font-black text-xs flex items-center justify-center gap-1.5 ${
-                    state.treasury.adsWatchedToday >= state.treasury.maxAdsPerDay
-                      ? 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
-                      : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer'
-                  }`}
+                  onClick={() => {
+                    soundFX.playTabSwitch();
+                    onOpenTasksTab();
+                  }}
+                  className="w-full min-h-[44px] p-2.5 rounded-2xl border font-black text-xs flex items-center justify-center gap-1.5 bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
                 >
                   <PlayCircle className="w-4 h-4 shrink-0" />
                   <span className="font-mono-num">
-                    إمداد طاقة +{ECONOMY_LIMITS.AD_ENERGY_REWARD}⚡ ({state.treasury.adsWatchedToday}/
-                    {state.treasury.maxAdsPerDay})
+                    شاهد الإعلانات واكسب المال ({adChainClaimedCount}/20)
                   </span>
                 </button>
 
@@ -1323,6 +1479,7 @@ export const DucksTab: React.FC<DucksTabProps> = ({
           </div>
         )}
       </div>
+      <LuckyEggHatchOverlay outcome={hatchOutcome} onClose={() => setHatchOutcome(null)} />
     </div>
   );
 };
