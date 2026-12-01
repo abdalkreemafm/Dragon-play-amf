@@ -72,6 +72,7 @@ import {
   subscribeTelegramLifecycle,
   triggerTelegramHaptic,
 } from '../utils/telegram';
+import { bootstrapTelegramSession } from '../services/telegramSession';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -776,6 +777,12 @@ export function useGameController() {
       }
     }
     return cleanup;
+  }, []);
+
+  useEffect(() => {
+    void bootstrapTelegramSession().catch(() => {
+      // Keep the local save playable when Telegram/Supabase setup is incomplete.
+    });
   }, []);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
