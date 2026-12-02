@@ -65,9 +65,7 @@ export function createAdsgramWebhookHandler(
       return res.status(401).json({ ok: false, code: 'UNAUTHORIZED_WEBHOOK' });
     }
 
-    const rawUserId = stringValue(
-      query.userid ?? query.userId ?? query.playerActorKey ?? body.userid ?? body.userId ?? body.playerActorKey
-    );
+    const rawUserId = stringValue(query.userid ?? query.userId ?? body.userid ?? body.userId);
     const rawAdIndex = firstValue(query.adIndex ?? body.adIndex);
     const adIndex = rawAdIndex === undefined || rawAdIndex === '' ? undefined : Number(rawAdIndex);
     const proof = stringValue(query.record ?? query.proof ?? body.proof);

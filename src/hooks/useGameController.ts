@@ -827,6 +827,12 @@ export function useGameController() {
 
         cloudSaveReadyRef.current = true;
         if (cloud.kind === 'empty') flushSaveNow(latestStateRef.current);
+        try {
+          const chain = await fetchAdChainState();
+          if (!cancelled) setAdChain(chain);
+        } catch {
+          // AdsGram chain can be refreshed from the UI after session setup.
+        }
       })
       .catch(() => {
         // Keep the local save playable when Telegram/Supabase setup is incomplete.
@@ -2445,14 +2451,14 @@ export function useGameController() {
   const handleRefreshAdChain = useCallback(async () => {
     setAdChainLoading(true);
     try {
-      const chain = await fetchAdChainState(effectiveCurrentUid);
+      const chain = await fetchAdChainState();
       setAdChain(chain);
     } catch {
       // ignore transient network error
     } finally {
       setAdChainLoading(false);
     }
-  }, [effectiveCurrentUid]);
+  }, []);
 
   useEffect(() => {
     void handleRefreshAdChain();
@@ -2468,7 +2474,7 @@ export function useGameController() {
       if (adChainBusyIndex !== null) return;
       setAdChainBusyIndex(adIndex);
       try {
-        const res = await watchSequentialAd(effectiveCurrentUid, adIndex);
+        const res = await watchSequentialAd(adIndex);
         if (res.chain) {
           setAdChain(res.chain);
         }
@@ -2487,7 +2493,7 @@ export function useGameController() {
         setAdChainBusyIndex(null);
       }
     },
-    [adChainBusyIndex, effectiveCurrentUid, showToast]
+    [adChainBusyIndex, showToast]
   );
 
   const handleClaimAdChainSlot = useCallback(
@@ -2495,7 +2501,7 @@ export function useGameController() {
       if (adChainBusyIndex !== null) return;
       setAdChainBusyIndex(adIndex);
       try {
-        const res = await claimSequentialAdReward(effectiveCurrentUid, adIndex);
+        const res = await claimSequentialAdReward(adIndex);
         if (res.chain) {
           setAdChain(res.chain);
         }
@@ -2518,7 +2524,7 @@ export function useGameController() {
         setAdChainBusyIndex(null);
       }
     },
-    [adChainBusyIndex, effectiveCurrentUid, runCentralAction, showToast]
+    [adChainBusyIndex, runCentralAction, showToast]
   );
 
   const claimableDailyCount = state.dailyTasks.filter(

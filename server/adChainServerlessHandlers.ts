@@ -1,6 +1,7 @@
 export interface AdChainServerlessRequest {
   method?: string;
   query?: Record<string, unknown>;
+  headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
 }
 

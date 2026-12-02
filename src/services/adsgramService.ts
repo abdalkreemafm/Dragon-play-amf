@@ -9,6 +9,7 @@ import {
   calculateAdChainTotals,
   getAdChainRewardSpec,
 } from '../data/adChainRewards';
+import { getSupabaseBrowserClient } from './supabaseClient';
 
 export type { AdChainRewardSpec, AdChainSpeedupTier, AdChainStatus };
 export {
@@ -149,11 +150,11 @@ export function canOpenAdInChain(
   return { allowed: true };
 }
 
-export async function fetchAdChainState(playerActorKey: string): Promise<AdChainSnapshot> {
-  const res = await fetch(
-    `/api/ad-chain?playerActorKey=${encodeURIComponent(playerActorKey)}`,
-    { method: 'GET' }
-  );
+export async function fetchAdChainState(): Promise<AdChainSnapshot> {
+  const res = await fetch('/api/ad-chain', {
+    method: 'GET',
+    headers: await getAdsgramAuthHeaders(),
+  });
   const data = (await res.json()) as { ok: boolean; chain?: AdChainSnapshot; message?: string };
   if (!res.ok || !data.ok || !data.chain) {
     throw new Error(data.message || 'تعذر تحميل حالة سلسلة الإعلانات');
@@ -162,7 +163,6 @@ export async function fetchAdChainState(playerActorKey: string): Promise<AdChain
 }
 
 export async function verifyCanStartSequentialAd(
-  playerActorKey: string,
   adIndex: number
 ): Promise<{
   ok: boolean;
@@ -173,8 +173,8 @@ export async function verifyCanStartSequentialAd(
 }> {
   const res = await fetch('/api/ad-chain/start', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ playerActorKey, adIndex }),
+    headers: { 'Content-Type': 'application/json', ...(await getAdsgramAuthHeaders()) },
+    body: JSON.stringify({ adIndex }),
   });
   return (await res.json()) as {
     ok: boolean;
@@ -205,6 +205,14 @@ export function hasTelegramLaunchParams(): boolean {
     // ignore storage access errors
   }
   return false;
+}
+
+async function getAdsgramAuthHeaders(): Promise<Record<string, string>> {
+  const supabase = getSupabaseBrowserClient();
+  const session = await supabase?.auth.getSession();
+  const accessToken = session?.data.session?.access_token;
+  if (!accessToken) throw new Error('SUPABASE_SESSION_REQUIRED');
+  return { Authorization: `Bearer ${accessToken}` };
 }
 
 /**
@@ -283,16 +291,14 @@ export async function showAdsgramRewardedAd(
 }
 
 export async function reportAdWatchCompletion(
-  playerActorKey: string,
   adIndex: number,
   rewarded: boolean,
   adsgramProof?: string
 ): Promise<WatchSequentialAdResult> {
   const res = await fetch('/api/ad-chain/watch-complete', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(await getAdsgramAuthHeaders()) },
     body: JSON.stringify({
-      playerActorKey,
       adIndex,
       rewarded,
       adsgramProof,
@@ -302,13 +308,12 @@ export async function reportAdWatchCompletion(
 }
 
 export async function claimSequentialAdReward(
-  playerActorKey: string,
   adIndex: number
 ): Promise<ClaimSequentialAdResult> {
   const res = await fetch('/api/ad-chain/claim', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ playerActorKey, adIndex }),
+    headers: { 'Content-Type': 'application/json', ...(await getAdsgramAuthHeaders()) },
+    body: JSON.stringify({ adIndex }),
   });
   return (await res.json()) as ClaimSequentialAdResult;
 }
@@ -321,11 +326,10 @@ export async function claimSequentialAdReward(
  * 4) الإغلاق أو التخطي يبقي الإعلان OPEN بدون مكافأة.
  */
 export async function watchSequentialAd(
-  playerActorKey: string,
   adIndex: number,
   customWatchProvider?: () => Promise<{ rewarded: boolean; proof?: string; reason?: string }>
 ): Promise<WatchSequentialAdResult> {
-  const gate = await verifyCanStartSequentialAd(playerActorKey, adIndex);
+  const gate = await verifyCanStartSequentialAd(adIndex);
   if (!gate.allowed) {
     return {
       ok: false,
@@ -337,7 +341,7 @@ export async function watchSequentialAd(
   }
 
   if (gate.status === 'WATCHED') {
-    const chain = await fetchAdChainState(playerActorKey);
+    const chain = await fetchAdChainState();
     return {
       ok: true,
       rewarded: true,
@@ -353,7 +357,6 @@ export async function watchSequentialAd(
     : await showAdsgramRewardedAd();
 
   const completion = await reportAdWatchCompletion(
-    playerActorKey,
     adIndex,
     showOutcome.rewarded,
     showOutcome.proof

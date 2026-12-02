@@ -114,3 +114,22 @@ test('webhook rejects missing player id and invalid ad index', async () => {
   assert.equal(res.statusCode, 400);
   assert.deepEqual(res.body, { ok: false, code: 'INVALID_INPUT' });
 });
+
+test('webhook does not accept playerActorKey as a substitute for Telegram userid', async () => {
+  let called = false;
+  const handler = createAdsgramWebhookHandler(
+    store({
+      recordAdWatchFromAdsgramWebhook: async () => {
+        called = true;
+        return { ok: true, rewarded: true, code: 'WATCHED' };
+      },
+    })
+  );
+  const res = response();
+
+  await handler({ method: 'GET', query: { playerActorKey: 'profile-uuid-1' } }, res);
+
+  assert.equal(called, false);
+  assert.equal(res.statusCode, 400);
+  assert.deepEqual(res.body, { ok: false, code: 'INVALID_INPUT' });
+});
