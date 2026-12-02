@@ -17,6 +17,10 @@ export interface AdChainServerlessStore {
     adIndex: number,
     params: { rewarded: boolean; adsgramProof?: string }
   ) => Promise<{ ok: boolean; rewarded: boolean }>;
+  recordAdWatchFromAdsgramWebhook: (
+    rawUserId: string,
+    params?: { adIndex?: number; proof?: string }
+  ) => Promise<unknown>;
   claimAdReward: (playerActorKey: string, adIndex: number) => Promise<{ ok: boolean }>;
 }
 

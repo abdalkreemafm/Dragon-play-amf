@@ -208,6 +208,86 @@ export function createSupabaseAdChainStore(client: SupabaseClient): AdChainServe
     return { ok: true, rewarded: true, code: 'WATCHED', status: 'WATCHED', adIndex, distributionDate: dateKey, message: 'تم تأكيد مشاهدة الإعلان عبر Adsgram! يمكنك استلام المكافأة الآن.', chain: buildSnapshot(playerActorKey, dateKey, rows) };
   }
 
+  async function recordAdWatchFromAdsgramWebhook(
+    rawUserId: string,
+    params?: { adIndex?: number; proof?: string }
+  ): Promise<WatchCompleteResult> {
+    const playerActorKey = rawUserId.trim().replace(/^\d+$/, (id) => `local_tg_${id}`);
+    if (!playerActorKey || !/^[a-zA-Z0-9:_-]+$/.test(playerActorKey)) {
+      throw new Error('INVALID_ACTOR_KEY');
+    }
+    const nowMs = Date.now();
+    const dateKey = utcDateKey(nowMs);
+    const rows = await ensureDailyChainRows(playerActorKey, dateKey, nowMs);
+    const explicitIndex = params?.adIndex;
+    const targetRow = explicitIndex
+      ? rows[explicitIndex - 1]
+      : rows.find((row) => row.status === 'OPEN') ?? rows.find((row) => row.status === 'WATCHED');
+
+    if (!targetRow) {
+      return {
+        ok: true,
+        rewarded: false,
+        code: 'AD_ALREADY_CLAIMED',
+        status: 'CLAIMED',
+        adIndex: AD_CHAIN_TOTAL_STEPS,
+        distributionDate: dateKey,
+        message: 'تم إكمال واستلام جميع الإعلانات الـ 20 لهذا اليوم.',
+        chain: buildSnapshot(playerActorKey, dateKey, rows),
+      };
+    }
+
+    if (targetRow.status === 'LOCKED' || !(await previousCompleted(playerActorKey, dateKey, targetRow.ad_index))) {
+      return {
+        ok: false,
+        rewarded: false,
+        code: 'AD_LOCKED',
+        status: 'LOCKED',
+        adIndex: targetRow.ad_index,
+        distributionDate: dateKey,
+        message: AD_CHAIN_LOCKED_MESSAGE_AR,
+        chain: buildSnapshot(playerActorKey, dateKey, rows),
+      };
+    }
+
+    if (targetRow.status === 'CLAIMED') {
+      return {
+        ok: false,
+        rewarded: false,
+        code: 'AD_ALREADY_CLAIMED',
+        status: 'CLAIMED',
+        adIndex: targetRow.ad_index,
+        distributionDate: dateKey,
+        message: 'تم استلام مكافأة هذا الإعلان بالفعل اليوم.',
+        chain: buildSnapshot(playerActorKey, dateKey, rows),
+      };
+    }
+
+    const proof = params?.proof?.trim().slice(0, 128) || `adsgram_s2s_${dateKey}_${targetRow.ad_index}_${nowMs}`;
+    if (targetRow.status === 'OPEN') {
+      const { error } = await client
+        .from('player_ad_chain')
+        .update({ status: 'WATCHED', watched_at: nowIso(nowMs), adsgram_proof: proof, updated_at: nowIso(nowMs) })
+        .eq('player_actor_key', playerActorKey)
+        .eq('distribution_date', dateKey)
+        .eq('ad_index', targetRow.ad_index)
+        .eq('status', 'OPEN');
+      if (error) throw error;
+    }
+
+    const updatedRows = await selectRows(playerActorKey, dateKey);
+    return {
+      ok: true,
+      rewarded: true,
+      code: 'WATCHED',
+      status: 'WATCHED',
+      adIndex: targetRow.ad_index,
+      distributionDate: dateKey,
+      message: 'تم استلام إشعار Adsgram وتأكيد مشاهدة الإعلان.',
+      chain: buildSnapshot(playerActorKey, dateKey, updatedRows),
+    };
+  }
+
   async function claimAdReward(playerActorKey: string, adIndex: number): Promise<ClaimAdRewardResult> {
     const nowMs = Date.now();
     const dateKey = utcDateKey(nowMs);
@@ -281,7 +361,7 @@ export function createSupabaseAdChainStore(client: SupabaseClient): AdChainServe
     return { ok: true, code: 'CLAIMED', message: `تم استلام مكافأة الإعلان #${adIndex}: ${summary}`, transactionId: Number(transaction.id), granted: { adIndex, food: spec.food, eggs: spec.eggs, speedupTier }, nextOpenAdIndex, chain: buildSnapshot(playerActorKey, dateKey, updatedRows) };
   }
 
-  return { getPlayerAdChain, attemptOpenAd, recordAdWatchResult, claimAdReward };
+  return { getPlayerAdChain, attemptOpenAd, recordAdWatchResult, recordAdWatchFromAdsgramWebhook, claimAdReward };
 }
 
 export function getSupabaseServerClient(): SupabaseClient | null {

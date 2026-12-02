@@ -39,6 +39,7 @@ function store(overrides: Partial<AdChainServerlessStore> = {}): AdChainServerle
     getPlayerAdChain: async () => ({ source: 'get' }),
     attemptOpenAd: async () => ({ ok: true, allowed: true, code: 'OPEN' }),
     recordAdWatchResult: async () => ({ ok: true, rewarded: true, code: 'WATCHED' }),
+    recordAdWatchFromAdsgramWebhook: async () => ({ ok: true, rewarded: true, code: 'WATCHED' }),
     claimAdReward: async () => ({ ok: true, code: 'CLAIMED' }),
     ...overrides,
   };
