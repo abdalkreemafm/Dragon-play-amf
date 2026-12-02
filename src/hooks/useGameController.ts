@@ -73,6 +73,7 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
+import { getPlayerSaveService } from '../services/playerSaveService';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -193,6 +194,7 @@ function playReceiptHaptic(haptic?: HapticKind) {
 
 export function useGameController() {
   const [initialLoaded] = useState(() => loadSavedState());
+  const [playerSaveService] = useState(() => getPlayerSaveService());
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
   const [godsInitialSubTab, setGodsInitialSubTab] = useState<GodsSubTab>('GODS');
@@ -326,6 +328,9 @@ export function useGameController() {
   effectiveUidRef.current = effectiveCurrentUid;
   const dirtySaveRef = useRef<boolean>(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudPlayerIdRef = useRef<string | null>(null);
+  const cloudStateVersionRef = useRef<number | null>(null);
+  const cloudSaveReadyRef = useRef(false);
   const lastAllianceDonateAtRef = useRef<number>(0);
   const prevReadyTaskIdsRef = useRef<Set<string>>(
     new Set(
@@ -752,13 +757,28 @@ export function useGameController() {
       saveTimerRef.current = null;
     }
     try {
-      writeCompactedSave(stateToSave ?? latestStateRef.current);
+      const snapshot = stateToSave ?? latestStateRef.current;
+      writeCompactedSave(snapshot);
       dirtySaveRef.current = false;
       setHasSave(true);
+      if (cloudSaveReadyRef.current && cloudPlayerIdRef.current) {
+        void playerSaveService
+          .save(cloudPlayerIdRef.current, snapshot, cloudStateVersionRef.current)
+          .then((result) => {
+            if (result.kind === 'saved') {
+              cloudStateVersionRef.current = result.stateVersion;
+            } else if (result.kind === 'conflict') {
+              cloudSaveReadyRef.current = false;
+            }
+          })
+          .catch(() => {
+            // localStorage remains the fallback when the cloud is temporarily unavailable
+          });
+      }
     } catch {
       // ignore storage quota
     }
-  }, []);
+  }, [playerSaveService]);
 
   // Telegram Init (purely client-side, localStorage-only, zero backend/Google Cloud calls)
   useEffect(() => {
@@ -780,10 +800,42 @@ export function useGameController() {
   }, []);
 
   useEffect(() => {
-    void bootstrapTelegramSession().catch(() => {
-      // Keep the local save playable when Telegram/Supabase setup is incomplete.
-    });
-  }, []);
+    let cancelled = false;
+
+    void bootstrapTelegramSession()
+      .then(async (bootstrap) => {
+        if (!bootstrap || cancelled) return;
+
+        const cloud = await playerSaveService.load(bootstrap.profileId);
+        if (cancelled) return;
+
+        cloudPlayerIdRef.current = bootstrap.profileId;
+        if (cloud.kind === 'found') {
+          cloudStateVersionRef.current = cloud.stateVersion;
+          writeCompactedSave(cloud.gameState);
+          const restored = loadSavedState();
+          latestStateRef.current = restored.state;
+          setState(restored.state);
+          setHasSave(true);
+          dirtySaveRef.current = false;
+        } else if (cloud.kind === 'empty') {
+          cloudStateVersionRef.current = null;
+        } else {
+          cloudPlayerIdRef.current = null;
+          return;
+        }
+
+        cloudSaveReadyRef.current = true;
+        if (cloud.kind === 'empty') flushSaveNow(latestStateRef.current);
+      })
+      .catch(() => {
+        // Keep the local save playable when Telegram/Supabase setup is incomplete.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [flushSaveNow, playerSaveService]);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
   useEffect(() => {
