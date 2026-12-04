@@ -73,8 +73,9 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
-import { getPlayerSaveService } from '../services/playerSaveService';
+import { createPlayerSaveService } from '../services/playerSaveService';
 import { getRelationalGameService } from '../services/relationalGameRepository';
+import { getRelationalPlayerStateService } from '../services/relationalPlayerStateService';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -195,7 +196,13 @@ function playReceiptHaptic(haptic?: HapticKind) {
 
 export function useGameController() {
   const [initialLoaded] = useState(() => loadSavedState());
-  const [playerSaveService] = useState(() => getPlayerSaveService());
+  const [playerSaveService] = useState(() =>
+    getRelationalPlayerStateService() ?? createPlayerSaveService({
+      get: async () => null,
+      insert: async () => ({ stateVersion: 1 }),
+      updateIfVersion: async () => ({ kind: 'conflict', gameState: null, stateVersion: null }),
+    }, { available: false }),
+  );
   const [relationalGameService] = useState(() => getRelationalGameService());
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
