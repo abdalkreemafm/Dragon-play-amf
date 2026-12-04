@@ -105,11 +105,11 @@ export async function handleTelegramBootstrap(
       return;
     }
 
-    const [saveResult, walletResult] = await Promise.all([
-      supabase.from('player_saves').upsert({ player_id: authData.user.id }, { onConflict: 'player_id', ignoreDuplicates: true }),
+    const [walletResult, relationalWalletResult] = await Promise.all([
       supabase.from('wallets').upsert({ player_id: authData.user.id }, { onConflict: 'player_id', ignoreDuplicates: true }),
+      supabase.from('player_wallets').upsert({ player_id: authData.user.id }, { onConflict: 'player_id', ignoreDuplicates: true }),
     ]);
-    if (saveResult.error || walletResult.error) {
+    if (walletResult.error || relationalWalletResult.error) {
       res.status(500).json({ ok: false, code: 'PLAYER_DATA_INIT_FAILED' });
       return;
     }
