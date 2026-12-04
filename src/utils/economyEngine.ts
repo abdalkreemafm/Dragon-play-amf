@@ -56,6 +56,59 @@ const EGG_SELL_REWARD_MAP: Record<EggItemType, { corn: number; stars: number; go
   chest: { corn: 0, stars: 0, gold: 0 },
 };
 
+/** المصدر المركزي لنسب الاقتصاد القابلة للتعديل. */
+export const ECONOMY_RATIOS = {
+  incomeRate: 0.70,
+  deficitRate: 0.30,
+  price: { level: 0.20, rarity: 0.50, rank: 0.10 },
+  adRate: 0.05,
+  corn: {
+    income: { dragons: 0.40, mergeAndSell: 0.20, tasksAndCombo: 0.20, battles: 0.10, ads: 0.05, invites: 0.05 },
+    spending: { upgrades: 0.45, merge: 0.25, battles: 0.15, research: 0.15 },
+  },
+  stars: {
+    income: { topUp: 0.70, tasks: 0.20, rareSale: 0.10 },
+    spending: { slots: 0.40, speedups: 0.25, battlePass: 0.20, barter: 0.15 },
+  },
+} as const;
+
+export const CORN_BASE_DRAGON_PRICE = 500;
+export const RARITY_PRICE_WEIGHT: Record<Rarity, number> = {
+  COMMON: 1,
+  UNCOMMON: 3,
+  RARE: 3,
+  EPIC: 8,
+  LEGENDARY: 20,
+};
+
+export function getDailyIncome(dailyNeed: number): number {
+  return Math.max(0, dailyNeed) * ECONOMY_RATIOS.incomeRate;
+}
+
+export function getDragonMarketPrice(dragon: Duck, playerTier: number): number {
+  const level = Math.max(0, Number.isFinite(dragon.level) ? dragon.level : 0);
+  const rank = Math.max(0, Number.isFinite(playerTier) ? playerTier : 0);
+  const rarityWeight = RARITY_PRICE_WEIGHT[dragon.rarity] ?? RARITY_PRICE_WEIGHT.COMMON;
+  return Math.round(
+    CORN_BASE_DRAGON_PRICE * rarityWeight *
+      (1 + level * ECONOMY_RATIOS.price.level) *
+      (1 + rarityWeight * ECONOMY_RATIOS.price.rarity) *
+      (1 + rank * ECONOMY_RATIOS.price.rank)
+  );
+}
+
+export function getDailyDragonProduction(state: GameState): number {
+  return state.ducks.reduce((total, dragon) => {
+    const progress = dragon.maxLevel > 0 ? Math.max(0, dragon.level) / dragon.maxLevel : 0;
+    const rarityWeight = RARITY_PRICE_WEIGHT[dragon.rarity] ?? RARITY_PRICE_WEIGHT.COMMON;
+    return total + progress * rarityWeight;
+  }, 0);
+}
+
+export function getAdRewardForState(state: GameState): number {
+  return Math.max(0, Math.round(getDailyDragonProduction(state) * ECONOMY_RATIOS.incomeRate * ECONOMY_RATIOS.adRate));
+}
+
 export function getEggSellReward(item: EggItemType): { corn: number; stars: number; gold: number } {
   return EGG_SELL_REWARD_MAP[item] ?? { corn: 6, stars: 0, gold: 0 };
 }
@@ -63,7 +116,7 @@ export function getEggSellReward(item: EggItemType): { corn: number; stars: numb
 export const ECONOMY_LIMITS = {
   MAX_DAILY_BARTER_STARS: 0,
   MAX_DAILY_BARTER_GOLD: 3,
-  MAX_DAILY_ADS: 4,
+  MAX_DAILY_ADS: 20,
   MAX_DAILY_ARENA_FULL_WINS: 5,
   ARENA_AFTER_CAP_RATIO: 0.35,
   TIMED_BONUS_COOLDOWN_SEC: 180,
@@ -1169,13 +1222,7 @@ export function getDragonSellCornPrice(
   resolvedMarkets: AuctionMarketSnapshot[] = [],
   liveAuctions: DragonAuctionRecord[] = []
 ): number {
-  if (isAllowedAuctionRarity(dragon.rarity)) {
-    const quote = computeAutoDragonAuctionQuote(dragon, resolvedMarkets, liveAuctions);
-    if (quote.allowed && quote.startCornPrice > 0) {
-      return Math.max(1, Math.round(quote.startCornPrice * 0.5));
-    }
-  }
-  return Math.round((110 * 3 + dragon.level * 140) * (1 + 0.08 * Math.max(0, playerTier - 1)));
+  return getDragonMarketPrice(dragon, playerTier);
 }
 
 export function getMarketListingScaledCornFloor(rarity: Rarity, playerTier: number): number {
@@ -2843,6 +2890,7 @@ export function syncDailyEconomyState(state: GameState): GameState {
       ...nextState.treasury,
       dailyDateKey: today,
       adsWatchedToday: 0,
+      claimedAdIds: [],
       maxAdsPerDay: ECONOMY_LIMITS.MAX_DAILY_ADS,
       barterStarsToday: 0,
       barterGoldToday: 0,

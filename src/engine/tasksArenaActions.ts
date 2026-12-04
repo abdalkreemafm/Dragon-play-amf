@@ -22,6 +22,7 @@ import {
 } from '../data/gameData';
 import {
   ECONOMY_LIMITS,
+  getDragonMarketPrice,
   getBarterEnergyForGoldCost,
   getBarterEnergyForStarsCost,
   getBarterStarsToEnergyPayout,
@@ -403,6 +404,10 @@ export function reduceTasksArenaAction(
     }
 
     case 'WATCH_REWARDED_AD': {
+      const adId = action.adId?.trim();
+      if (adId && (prev.treasury.claimedAdIds ?? []).includes(adId)) {
+        return reject(prev, 'تم استلام مكافأة هذا الإعلان مسبقاً.');
+      }
       if (action.kind === 'stars') {
         return reject(prev, 'النجوم عملة صعبة تأتي من الشحن والأحداث الخاصة فقط.');
       }
@@ -452,6 +457,9 @@ export function reduceTasksArenaAction(
           opsUsd: energyGrant.treasury.opsUsd + opsShare,
           adRevenueUsd: energyGrant.treasury.adRevenueUsd + adRevenue,
           adsWatchedToday: energyGrant.treasury.adsWatchedToday + 1,
+          claimedAdIds: adId
+            ? [...(energyGrant.treasury.claimedAdIds ?? []), adId]
+            : energyGrant.treasury.claimedAdIds,
         },
       };
       const cornDelta = nextState.corn - prev.corn;
@@ -474,6 +482,10 @@ export function reduceTasksArenaAction(
     }
 
     case 'GRANT_AD_CHAIN_REWARD': {
+      const adId = (action.adId ?? String(action.adIndex)).trim();
+      if ((prev.treasury.claimedAdIds ?? []).includes(adId)) {
+        return reject(prev, 'تم استلام مكافأة هذا الإعلان مسبقاً.');
+      }
       const foodGain = Math.max(0, Math.round(action.food));
       const eggsGain = Math.max(0, Math.round(action.eggs));
       const speedupTier = action.speedupTier ?? null;
@@ -508,6 +520,7 @@ export function reduceTasksArenaAction(
           opsUsd: prev.treasury.opsUsd + opsShare,
           adRevenueUsd: prev.treasury.adRevenueUsd + adRevenue,
           adsWatchedToday: prev.treasury.adsWatchedToday + 1,
+          claimedAdIds: [...(prev.treasury.claimedAdIds ?? []), adId],
         },
       };
 
@@ -534,12 +547,14 @@ export function reduceTasksArenaAction(
 
     case 'SELL_OWN_DRAGON': {
       const soldDragon = prev.ducks.find((d) => d.id === action.duckId);
-      if (!soldDragon || prev.ducks.length <= 1) return reject(prev);
+      if (!soldDragon || prev.ducks.length <= 1) return reject(prev, 'التنين غير مملوك للاعب أو لا يمكن بيع آخر تنين.');
+      const marketPrice = getDragonMarketPrice(soldDragon, getPlayerTier(prev));
+      if (action.cornPrice !== marketPrice) return reject(prev, 'سعر البيع غير صالح.');
       const remaining = normalizeDragonSlots(
         prev.ducks.filter((d) => d.id !== action.duckId),
         prev.unlockedSlots
       );
-      const energyGrant = withEarnedEnergy(prev, Math.max(1, Math.round(action.cornPrice)), true);
+      const energyGrant = withEarnedEnergy(prev, marketPrice, true);
       const safeIdx = Math.min(prev.activeDuckIndex, Math.max(0, remaining.length - 1));
       const nextState: GameState = {
         ...prev,

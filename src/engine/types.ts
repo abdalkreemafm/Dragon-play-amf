@@ -168,10 +168,11 @@ export type CentralGameAction =
   | { type: 'ROTATE_WEEKEND_EVENT' }
   | { type: 'ACTIVATE_GOD'; godId: string; payWith: 'gold' | 'stars' }
   | { type: 'BUY_STORE_PACKAGE'; packageId: string }
-  | { type: 'WATCH_REWARDED_AD'; kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup' }
+  | { type: 'WATCH_REWARDED_AD'; kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup'; adId?: string }
   | {
       type: 'GRANT_AD_CHAIN_REWARD';
       adIndex: number;
+      adId?: string;
       food: number;
       eggs: number;
       speedupTier?: BreedingSpeedupTier | null;
