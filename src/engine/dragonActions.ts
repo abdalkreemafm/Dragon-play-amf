@@ -594,7 +594,7 @@ export function reduceDragonAction(
         nextState = {
           ...prev,
           stars: remStars,
-          dmdTotal: Math.round((prev.dmdTotal + dmdAdded) * 100) / 100,
+          AMF: Math.round((prev.AMF + dmdAdded) * 100) / 100,
           treasury: withBurnedStars(prev.treasury, totalSpent),
           battlePass: { ...prev.battlePass, xp: prev.battlePass.xp + performed * 35 },
           ducks: nextDucks,
@@ -607,7 +607,7 @@ export function reduceDragonAction(
         nextState = {
           ...prev,
           stars: remStars,
-          dmdTotal: Math.round((prev.dmdTotal + dmdAdded) * 100) / 100,
+          AMF: Math.round((prev.AMF + dmdAdded) * 100) / 100,
           treasury: withBurnedStars(prev.treasury, totalSpent),
           battlePass: { ...prev.battlePass, xp: prev.battlePass.xp + performed * 35 },
           ducks: prev.ducks.map((d) =>
@@ -722,7 +722,7 @@ export function reduceDragonAction(
       if (
         prev.corn < cost.corn ||
         prev.stars < cost.stars ||
-        prev.duckGold < cost.gold ||
+        prev.AMF < cost.AMF ||
         prev.stats.medals < cost.medals
       ) {
         return reject(prev, 'الموارد غير كافية لترقية هذه الموهبة!');
@@ -734,7 +734,7 @@ export function reduceDragonAction(
         ...prev,
         corn: prev.corn - cost.corn,
         stars: prev.stars - cost.stars,
-        duckGold: prev.duckGold - cost.gold,
+        AMF: prev.AMF - cost.AMF,
         treasury: nextTreasury,
         battlePass: { ...prev.battlePass, xp: prev.battlePass.xp + 30 },
         pack: {
@@ -757,7 +757,7 @@ export function reduceDragonAction(
           stateChanged: true,
           actualCornDelta: -cost.corn,
           actualStarsDelta: -cost.stars,
-          actualGoldDelta: -cost.gold,
+          actualAMFDelta: -cost.AMF,
           sound: 'godConfirm',
           message: `🛡️ تمت ترقية موهبة "${meta?.nameAr ?? action.talentKey}" إلى المستوى ${currentRank + 1}!`,
         },
@@ -769,7 +769,7 @@ export function reduceDragonAction(
       if (!offer) return reject(prev);
       if (
         prev.corn < offer.cornCost ||
-        prev.duckGold < offer.goldCost ||
+        prev.AMF < offer.amfCost ||
         prev.stats.medals < offer.medalsCost ||
         prev.stars < offer.starsCost
       ) {
@@ -782,7 +782,7 @@ export function reduceDragonAction(
       const nextState: GameState = {
         ...prev,
         corn: prev.corn - offer.cornCost,
-        duckGold: prev.duckGold - offer.goldCost,
+        AMF: prev.AMF - offer.amfCost,
         stars: prev.stars - offer.starsCost,
         treasury: nextTreasury,
         activeBuffs: {
@@ -805,7 +805,7 @@ export function reduceDragonAction(
           stateChanged: true,
           actualCornDelta: -offer.cornCost,
           actualStarsDelta: -offer.starsCost,
-          actualGoldDelta: -offer.goldCost,
+          actualAMFDelta: -offer.amfCost,
           sound: 'chestOpen',
           message: `✨ تم تفعيل "${offer.nameAr}" بنجاح!`,
         },
@@ -1031,13 +1031,13 @@ export function reduceDragonAction(
       const baseCooldownMs = 5 * 60 * 1000;
       const cooldownMs = Math.min(baseCooldownMs * Math.pow(2, opensCount), 24 * 3600 * 1000);
       const energyGain = 450 * (opensCount + 1);
-      const goldGain = 2 * (opensCount + 1);
+      const amfGain = 2 * (opensCount + 1);
 
       const energyGrant = withEarnedEnergy(prev, energyGain);
       const nextState: GameState = {
         ...prev,
         corn: energyGrant.corn,
-        duckGold: prev.duckGold + goldGain,
+        AMF: prev.AMF + amfGain,
         treasury: energyGrant.treasury,
         eggQueue: [...prev.eggQueue, opensCount >= 3 ? 'egg_3' : 'egg_2'],
         stats: {
@@ -1053,11 +1053,11 @@ export function reduceDragonAction(
           ok: true,
           stateChanged: true,
           actualCornDelta: cornDelta,
-          actualGoldDelta: goldGain,
+          actualAMFDelta: amfGain,
           sound: 'chestOpen',
           haptic: 'success',
           extraChestReadyAt: nextState.stats.extraChestReadyAt,
-          message: `تم فتح صندوق الإمداد (+${cornDelta} طعام تنين، +${goldGain}💎، وبيضة مميزة)!`,
+          message: `تم فتح صندوق الإمداد (+${cornDelta} طعام تنين، +${amfGain}💎، وبيضة مميزة)!`,
         },
       };
     }

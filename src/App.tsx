@@ -194,7 +194,7 @@ export function App() {
         username={state.username}
         isTelegramVerified={tgVerified || Boolean(getTelegramUser())}
         hasSavedProgress={hasSave}
-        savedDmd={state.dmdTotal}
+        savedDmd={state.AMF}
         savedDuckCount={state.ducks.length}
         muted={state.muted}
         onToggleMute={handleToggleMute}

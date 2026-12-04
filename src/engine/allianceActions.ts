@@ -85,8 +85,8 @@ export function reduceAllianceAction(
       if (tierMeta.energyCost > 0 && prev.corn < tierMeta.energyCost) {
         return reject(prev, `تحتاج ${tierMeta.energyCost.toLocaleString()}⚡ لهذا التبرع!`);
       }
-      if (tierMeta.goldCost > 0 && prev.duckGold < tierMeta.goldCost) {
-        return reject(prev, `تحتاج ${tierMeta.goldCost} ذهب تنانين 💎 لهذا التبرع!`);
+      if (tierMeta.amfCost > 0 && prev.AMF < tierMeta.amfCost) {
+        return reject(prev, `تحتاج ${tierMeta.amfCost} ذهب تنانين 💎 لهذا التبرع!`);
       }
 
       const taxLv = prev.pack.techLevels?.tech_treasury_tax ?? 0;
@@ -124,12 +124,12 @@ export function reduceAllianceAction(
         ledger: {
           ...curLedger,
           techPointsPool: curLedger.techPointsPool + techGain,
-          vaultGold: curLedger.vaultGold + tierMeta.vaultGoldGain,
+          vaultAMF: curLedger.vaultAMF + tierMeta.vaultAMFGain,
           playerEnergyDonated: curLedger.playerEnergyDonated + tierMeta.energyCost,
-          playerGoldDonated: curLedger.playerGoldDonated + tierMeta.goldCost,
+          playerAMFDonated: curLedger.playerAMFDonated + tierMeta.amfCost,
           playerTechDonated: curLedger.playerTechDonated + techGain,
           allianceTotalEnergyDonated: curLedger.allianceTotalEnergyDonated + vaultCornGain,
-          allianceTotalGoldDonated: curLedger.allianceTotalGoldDonated + tierMeta.vaultGoldGain,
+          allianceTotalAMFDonated: curLedger.allianceTotalAMFDonated + tierMeta.vaultAMFGain,
         },
         coopProgress: {
           ...createInitialCoopProgress(),
@@ -150,7 +150,7 @@ export function reduceAllianceAction(
       const nextState: GameState = {
         ...prev,
         corn: prev.corn - tierMeta.energyCost,
-        duckGold: prev.duckGold - tierMeta.goldCost,
+        AMF: prev.AMF - tierMeta.amfCost,
         stars: prev.stars + tierMeta.starsReward,
         treasury: nextTreasury,
         pack: nextPack,
@@ -161,7 +161,7 @@ export function reduceAllianceAction(
           ok: true,
           stateChanged: true,
           actualCornDelta: -tierMeta.energyCost,
-          actualGoldDelta: -tierMeta.goldCost,
+          actualAMFDelta: -tierMeta.amfCost,
           actualStarsDelta: tierMeta.starsReward,
           sound: 'claim',
           haptic: critMult > 1 ? 'success' : 'light',
@@ -344,7 +344,7 @@ export function reduceAllianceAction(
       const marchLv = prev.pack.techLevels?.tech_march_speed ?? 0;
       const req = getAllianceTechRequirements(action.techId, curLv, marchLv);
       const curFund = prev.pack.techFunding?.[action.techId] ?? 0;
-      const vaultGold = prev.pack.ledger?.vaultGold ?? 0;
+      const vaultAMF = prev.pack.ledger?.vaultAMF ?? 0;
 
       if (curFund < req.requiredTechPoints) {
         return reject(
@@ -355,8 +355,8 @@ export function reduceAllianceAction(
       if (prev.pack.treasuryCorn < req.requiredVaultCorn) {
         return reject(prev, `خزينة السرب تحتاج ${req.requiredVaultCorn.toLocaleString()}⚡ لبدء هذا التطوير!`);
       }
-      if (vaultGold < req.requiredVaultGold) {
-        return reject(prev, `خزينة السرب تحتاج ${req.requiredVaultGold}💎 ذهب التنانين لبدء التطوير!`);
+      if (vaultAMF < req.requiredVaultAMF) {
+        return reject(prev, `خزينة السرب تحتاج ${req.requiredVaultAMF}💎 ذهب التنانين لبدء التطوير!`);
       }
 
       const researchObj: AllianceActiveResearch = {
@@ -375,7 +375,7 @@ export function reduceAllianceAction(
           treasuryCorn: prev.pack.treasuryCorn - req.requiredVaultCorn,
           ledger: {
             ...curLedger,
-            vaultGold: Math.max(0, curLedger.vaultGold - req.requiredVaultGold),
+            vaultAMF: Math.max(0, curLedger.vaultAMF - req.requiredVaultAMF),
           },
           activeResearch: researchObj,
           logs: appendAllianceLog(prev.pack.logs, {
@@ -428,18 +428,18 @@ export function reduceAllianceAction(
           },
         };
       }
-      const goldCost = action.mode === 'GOLD_24H' ? 3 : 1;
-      const hoursCut = action.mode === 'GOLD_24H' ? 24 : 6;
-      if (prev.duckGold < goldCost) {
-        return reject(prev, `تحتاج ${goldCost}💎 ذهب التنانين لتسريع البحث -${hoursCut} ساعة!`);
+      const amfCost = action.mode === 'AMF_24H' ? 3 : 1;
+      const hoursCut = action.mode === 'AMF_24H' ? 24 : 6;
+      if (prev.AMF < amfCost) {
+        return reject(prev, `تحتاج ${amfCost}💎 ذهب التنانين لتسريع البحث -${hoursCut} ساعة!`);
       }
       const reductionMs = hoursCut * 3600 * 1000;
       const nextState: GameState = {
         ...prev,
-        duckGold: prev.duckGold - goldCost,
+        AMF: prev.AMF - amfCost,
         pack: {
           ...prev.pack,
-          allianceCoins: (prev.pack.allianceCoins ?? 0) + goldCost * 90,
+          allianceCoins: (prev.pack.allianceCoins ?? 0) + amfCost * 90,
           activeResearch: {
             ...active,
             endsAt: Math.max(nowTs + 500, active.endsAt - reductionMs),
@@ -451,7 +451,7 @@ export function reduceAllianceAction(
         receipt: {
           ok: true,
           stateChanged: true,
-          actualGoldDelta: -goldCost,
+          actualAMFDelta: -amfCost,
           sound: 'godConfirm',
           message: `⚡ تم تسريع بحث التحالف -${hoursCut} ساعة!`,
         },
@@ -907,7 +907,7 @@ export function reduceAllianceAction(
       const techGain = won ? Math.round(target.rewards.techPts * lootBonus) : 120;
       const playerCoins = won ? Math.round(target.rewards.coins * lootBonus) : 65;
       const playerStars = won ? target.rewards.stars : 0;
-      const playerGold = won ? target.rewards.gold : 0;
+      const playerGold = won ? target.rewards.AMF : 0;
       const poolCornGain = won ? Math.round(target.rewards.poolCorn * lootBonus * dividendBonusMult) : 150;
       const poolCoinsGain = won ? Math.round(target.rewards.poolCoins * lootBonus * dividendBonusMult) : 40;
       const poolStarsGain = won ? Math.round(target.rewards.poolStars * dividendBonusMult) : 0;
@@ -961,7 +961,7 @@ export function reduceAllianceAction(
           corn: curPool.corn + poolCornGain,
           allianceCoins: curPool.allianceCoins + poolCoinsGain,
           stars: curPool.stars + poolStarsGain,
-          duckGold: curPool.duckGold + (won ? 1 : 0),
+          AMF: curPool.AMF + (won ? 1 : 0),
         },
         notifications: nextNotifications,
         ledger: {
@@ -985,7 +985,7 @@ export function reduceAllianceAction(
       const nextState: GameState = {
         ...prev,
         stars: prev.stars + playerStars,
-        duckGold: prev.duckGold + playerGold,
+        AMF: prev.AMF + playerGold,
         eggQueue: won && target.rewards.egg ? [...prev.eggQueue, target.rewards.egg] : prev.eggQueue,
         breedingEggs:
           won && target.rewards.breedingEggs
@@ -1000,7 +1000,7 @@ export function reduceAllianceAction(
           ok: true,
           stateChanged: true,
           actualStarsDelta: playerStars,
-          actualGoldDelta: playerGold,
+          actualAMFDelta: playerGold,
           sound: won ? 'victory' : 'error',
           haptic: won ? 'success' : 'warning',
           message: won
@@ -1134,7 +1134,7 @@ export function reduceAllianceAction(
           corn: 2400,
           allianceCoins: 450,
           stars: 0,
-          duckGold: 2,
+          AMF: 2,
           cycleNumber: nextCycle,
         },
         ledger: {
@@ -1144,7 +1144,7 @@ export function reduceAllianceAction(
         logs: appendAllianceLog(prev.pack.logs, {
           type: 'DIVIDEND',
           actor: prev.username,
-          message: `وزّع أرباح الدورة #${curPool.cycleNumber}: حصتك ${myShare.sharePct}% (+${myShare.cornShare.toLocaleString()}⚡ · +${myShare.coinsShare}🪙 · +${myShare.starsShare}★ · +${myShare.goldShare}💎).`,
+          message: `وزّع أرباح الدورة #${curPool.cycleNumber}: حصتك ${myShare.sharePct}% (+${myShare.cornShare.toLocaleString()}⚡ · +${myShare.coinsShare}🪙 · +${myShare.starsShare}★ · +${myShare.amfShare}💎).`,
         }),
         messages: [
           ...prev.pack.messages,
@@ -1165,7 +1165,7 @@ export function reduceAllianceAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + myShare.starsShare,
-        duckGold: prev.duckGold + myShare.goldShare,
+        AMF: prev.AMF + myShare.amfShare,
         treasury: nextTreasury,
         pack: nextPack,
       };
@@ -1177,10 +1177,10 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: myShare.starsShare,
-          actualGoldDelta: myShare.goldShare,
+          actualAMFDelta: myShare.amfShare,
           sound: 'chestOpen',
           haptic: 'success',
-          message: `💰 استلمت حصتك (${myShare.sharePct}%): +${cornDelta.toLocaleString()}⚡ +${myShare.coinsShare}🪙 +${myShare.starsShare}★ +${myShare.goldShare}💎!`,
+          message: `💰 استلمت حصتك (${myShare.sharePct}%): +${cornDelta.toLocaleString()}⚡ +${myShare.coinsShare}🪙 +${myShare.starsShare}★ +${myShare.amfShare}💎!`,
         },
       };
     }
@@ -1461,7 +1461,7 @@ export function reduceAllianceAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + goal.rewardStars,
-        duckGold: prev.duckGold + goal.rewardGold,
+        AMF: prev.AMF + goal.rewardAMF,
         eggQueue: goal.rewardEgg ? [...prev.eggQueue, goal.rewardEgg] : prev.eggQueue,
         breedingEggs: (prev.breedingEggs ?? 0) + (goal.rewardBreedingEggs ?? 0),
         treasury: nextTreasury,
@@ -1475,7 +1475,7 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: goal.rewardStars,
-          actualGoldDelta: goal.rewardGold,
+          actualAMFDelta: goal.rewardAMF,
           sound: 'chestOpen',
           haptic: 'success',
           message: `🏆 أُنجزت المهمة التعاونية "${goal.titleAr}": +${cornDelta}⚡ +${goal.rewardCoins}🪙!`,
@@ -1694,8 +1694,8 @@ export function reduceAllianceAction(
       const curLv = sd.gearLevels?.[action.slot] ?? 0;
       if (curLv >= meta.maxLevel) return reject(prev);
       const cost = getSwarmDragonGearUpgradeCost(action.slot, curLv);
-      if ((prev.pack.allianceCoins ?? 0) < cost.coinsCost || prev.duckGold < cost.goldCost) {
-        return reject(prev, `تحتاج ${cost.coinsCost}🪙 و ${cost.goldCost}💎 لصقل هذا العتاد!`);
+      if ((prev.pack.allianceCoins ?? 0) < cost.coinsCost || prev.AMF < cost.amfCost) {
+        return reject(prev, `تحتاج ${cost.coinsCost}🪙 و ${cost.amfCost}💎 لصقل هذا العتاد!`);
       }
       const nextLv = curLv + 1;
       let nextPack: GameState['pack'] = {
@@ -1717,13 +1717,13 @@ export function reduceAllianceAction(
       return {
         nextState: {
           ...prev,
-          duckGold: prev.duckGold - cost.goldCost,
+          AMF: prev.AMF - cost.amfCost,
           pack: nextPack,
         },
         receipt: {
           ok: true,
           stateChanged: true,
-          actualGoldDelta: -cost.goldCost,
+          actualAMFDelta: -cost.amfCost,
           sound: 'godConfirm',
           haptic: 'success',
           message: `🛡️ ارتقى عتاد "${meta.nameAr}" إلى +${nextLv}!`,
@@ -1799,7 +1799,7 @@ export function reduceAllianceAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + chest.stars,
-        duckGold: prev.duckGold + chest.duckGold,
+        AMF: prev.AMF + chest.AMF,
         treasury: withEarnedStars(energyGrant.treasury, chest.stars),
         pack: nextPack,
       };
@@ -1811,7 +1811,7 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: chest.stars,
-          actualGoldDelta: chest.duckGold,
+          actualAMFDelta: chest.AMF,
           sound: 'chestOpen',
           haptic: 'success',
           message: `تم فتح ${chest.titleAr}: +${cornDelta}⚡ +${chest.allianceCoins}🪙 +${chest.stars}★!`,
@@ -1919,7 +1919,7 @@ export function reduceAllianceAction(
           pack: nextPack,
         };
       } else {
-        nextState = { ...prev, duckGold: prev.duckGold + 5, pack: nextPack };
+        nextState = { ...prev, AMF: prev.AMF + 5, pack: nextPack };
       }
 
       return {
@@ -1929,7 +1929,7 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: nextState.corn - prev.corn,
           actualStarsDelta: nextState.stars - prev.stars,
-          actualGoldDelta: nextState.duckGold - prev.duckGold,
+          actualAMFDelta: nextState.AMF - prev.AMF,
           sound: 'claim',
           haptic: 'success',
           message: `تم شراء "${offer.titleAr}" (${offer.badgeText})!`,

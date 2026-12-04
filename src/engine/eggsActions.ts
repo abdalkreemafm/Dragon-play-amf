@@ -348,14 +348,14 @@ export function reduceEggsAction(
       const prestigeMult = 1 + (prev.pack.talents?.prestige ?? 0) * 0.03;
       const basePts = activeGodHype ? Math.round(order.trophyPoints * 1.5) : order.trophyPoints;
       const ptsEarned = Math.round(basePts * blitzMult * prestigeMult);
-      const goldGain = order.trophyPoints >= 10 ? 1 : 0;
+      const amfGain = order.trophyPoints >= 10 ? 1 : 0;
       const newOrder = createRandomGodOrder(prev.stats.totalErrands + 1);
 
       const energyGrant = withEarnedEnergy(prev, rawOrderCorn);
       const nextState: GameState = {
         ...prev,
         corn: energyGrant.corn,
-        duckGold: prev.duckGold + goldGain,
+        AMF: prev.AMF + amfGain,
         treasury: energyGrant.treasury,
         battlePass: { ...prev.battlePass, xp: prev.battlePass.xp + 20 },
         godOrders: prev.godOrders.map((o) => (o.id === action.orderId ? newOrder : o)),
@@ -380,9 +380,9 @@ export function reduceEggsAction(
           ok: true,
           stateChanged: true,
           actualCornDelta: cornDelta,
-          actualGoldDelta: goldGain,
+          actualAMFDelta: amfGain,
           haptic: 'success',
-          message: `تم تسليم ${EGG_ITEM_META[order.wantedItem].name}! +${cornDelta.toLocaleString()} طاقة${goldGain > 0 ? ` و +${goldGain} 💎` : ''} و +${ptsEarned} 🏆`,
+          message: `تم تسليم ${EGG_ITEM_META[order.wantedItem].name}! +${cornDelta.toLocaleString()} طاقة${amfGain > 0 ? ` و +${amfGain} 💎` : ''} و +${ptsEarned} 🏆`,
         },
       };
     }
@@ -477,7 +477,7 @@ export function reduceEggsAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + reward.stars,
-        duckGold: prev.duckGold + reward.gold,
+        AMF: prev.AMF + reward.AMF,
         treasury: {
           ...energyGrant.treasury,
           starsEarnedToday: (energyGrant.treasury.starsEarnedToday ?? 0) + reward.stars,
@@ -489,7 +489,7 @@ export function reduceEggsAction(
       const cornDelta = nextState.corn - prev.corn;
       const extras: string[] = [`+${cornDelta} طعام`];
       if (reward.stars > 0) extras.push(`+${reward.stars} ★`);
-      if (reward.gold > 0) extras.push(`+${reward.gold} 💎`);
+      if (reward.AMF > 0) extras.push(`+${reward.AMF} 💎`);
       return {
         nextState,
         receipt: {
@@ -497,7 +497,7 @@ export function reduceEggsAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: reward.stars,
-          actualGoldDelta: reward.gold,
+          actualAMFDelta: reward.AMF,
           sound: 'claim',
           haptic: 'light',
           message: `تم بيع ${meta.name}: ${extras.join(' · ')}`,
@@ -515,7 +515,7 @@ export function reduceEggsAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + reward.stars,
-        duckGold: prev.duckGold + reward.gold,
+        AMF: prev.AMF + reward.AMF,
         treasury: {
           ...energyGrant.treasury,
           starsEarnedToday: (energyGrant.treasury.starsEarnedToday ?? 0) + reward.stars,
@@ -525,7 +525,7 @@ export function reduceEggsAction(
       const cornDelta = nextState.corn - prev.corn;
       const extras: string[] = [`+${cornDelta} طاقة ⚡`];
       if (reward.stars > 0) extras.push(`+${reward.stars} ★`);
-      if (reward.gold > 0) extras.push(`+${reward.gold} 💎`);
+      if (reward.AMF > 0) extras.push(`+${reward.AMF} 💎`);
       return {
         nextState,
         receipt: {
@@ -533,7 +533,7 @@ export function reduceEggsAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: reward.stars,
-          actualGoldDelta: reward.gold,
+          actualAMFDelta: reward.AMF,
           sound: 'claim',
           haptic: 'light',
           message: `تم بيع ${meta.name} من قائمة الانتظار: ${extras.join(' · ')}`,

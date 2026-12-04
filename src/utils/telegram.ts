@@ -130,22 +130,12 @@ export function getTelegramUser(): {
   };
 }
 
-const PREVIEW_TG_ID_KEY = 'dragon_preview_tg_id';
+let previewTelegramId: number | null = null;
 
 export function getOrCreatePreviewTelegramId(): number {
-  if (typeof window === 'undefined') return 7771899;
-  try {
-    const raw = window.localStorage.getItem(PREVIEW_TG_ID_KEY);
-    const parsed = raw ? Number(raw) : NaN;
-    if (Number.isSafeInteger(parsed) && parsed > 0) {
-      return parsed;
-    }
-    const generated = 81000000 + Math.floor(Math.random() * 18999999);
-    window.localStorage.setItem(PREVIEW_TG_ID_KEY, String(generated));
-    return generated;
-  } catch {
-    return 7771899;
-  }
+  if (previewTelegramId !== null) return previewTelegramId;
+  previewTelegramId = 81000000 + Math.floor(Math.random() * 18999999);
+  return previewTelegramId;
 }
 
 let telegramHapticsEnabled = true;

@@ -13,13 +13,11 @@ import {
 function clampBalancesNonNegative(state: GameState): GameState {
   const safeCorn = Math.max(0, Math.round(state.corn));
   const safeStars = Math.max(0, Math.round(state.stars));
-  const safeGold = Math.max(0, Math.round(state.duckGold));
-  const safeDmd = Math.max(0, Math.round(state.dmdTotal * 100) / 100);
+  const safeAMF = Math.max(0, Math.round(state.AMF * 100) / 100);
   if (
     safeCorn === state.corn &&
     safeStars === state.stars &&
-    safeGold === state.duckGold &&
-    safeDmd === state.dmdTotal
+    safeAMF === state.AMF
   ) {
     return state;
   }
@@ -27,8 +25,7 @@ function clampBalancesNonNegative(state: GameState): GameState {
     ...state,
     corn: safeCorn,
     stars: safeStars,
-    duckGold: safeGold,
-    dmdTotal: safeDmd,
+    AMF: safeAMF,
   };
 }
 

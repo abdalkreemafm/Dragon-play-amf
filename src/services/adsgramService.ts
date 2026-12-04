@@ -196,14 +196,6 @@ export function hasTelegramLaunchParams(): boolean {
   if (hash.includes('tgWebAppData=') || search.includes('tgWebAppData=')) {
     return true;
   }
-  try {
-    const stored = window.sessionStorage?.getItem('__telegram__initParams');
-    if (stored && stored.includes('tgWebAppData')) {
-      return true;
-    }
-  } catch {
-    // ignore storage access errors
-  }
   return false;
 }
 

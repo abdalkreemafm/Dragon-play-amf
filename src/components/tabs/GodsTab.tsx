@@ -120,7 +120,7 @@ interface GodsTabProps {
   onFundAllianceTech: (techId: AllianceTechId, mode: 'ENERGY_SMALL' | 'ENERGY_CONVOY' | 'POOL') => void;
   onConvertBlessingToResearch: (godId: string, targetTechId: AllianceTechId) => void;
   onStartAllianceResearch: (techId: AllianceTechId) => void;
-  onSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'GOLD_24H') => void;
+  onSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'AMF_24H') => void;
   onStartAllianceRally: (targetId: string, prepMinutes: number, selectedDragonIds?: string[]) => void;
   onDispatchDragonToRally: (dragonId: string) => void;
   onReinforceRally: (mode: 'ALLY_CALL' | 'SELF_BOOST') => void;
@@ -143,7 +143,7 @@ interface GodsTabProps {
   onBuyAllianceShopOffer: (offerId: AllianceShopOffer['id']) => void;
   onUpgradeSquadTalent: (talentKey: SquadTalentKey) => void;
   onForgeRelic: (offerId: RelicForgeOffer['id']) => void;
-  onActivateGod: (godId: string, payWith: 'gold' | 'stars') => void;
+  onActivateGod: (godId: string, payWith: 'AMF' | 'stars') => void;
   onClaimTreasureStep: (threshold: number, stepNumber: number) => void;
   onOpenExchangeGold: () => void;
 }
@@ -431,7 +431,7 @@ export const GodsTab: React.FC<GodsTabProps> = ({
     return (
       (techFunding[t.id] ?? 0) >= req.requiredTechPoints &&
       pack.treasuryCorn >= req.requiredVaultCorn &&
-      ledger.vaultGold >= req.requiredVaultGold
+      ledger.vaultAMF >= req.requiredVaultAMF
     );
   }).length;
 

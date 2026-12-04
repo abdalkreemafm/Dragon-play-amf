@@ -426,7 +426,7 @@ export const AllianceMissionsPanel: React.FC<AllianceMissionsPanelProps> = ({
                     const canAfford =
                       !maxed &&
                       allianceCoins >= cost.coinsCost &&
-                      state.duckGold >= cost.goldCost;
+                      state.AMF >= cost.amfCost;
                     return (
                       <div
                         key={g.slot}
@@ -458,7 +458,7 @@ export const AllianceMissionsPanel: React.FC<AllianceMissionsPanelProps> = ({
                         >
                           {maxed
                             ? 'مصقول بالكامل ✓'
-                            : `تطوير العتاد (${cost.coinsCost}🪙 · ${cost.goldCost}💎)`}
+                            : `تطوير العتاد (${cost.coinsCost}🪙 · ${cost.amfCost}💎)`}
                         </button>
                       </div>
                     );
@@ -647,7 +647,7 @@ export const AllianceMissionsPanel: React.FC<AllianceMissionsPanelProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[9.5px] font-mono-num font-bold text-emerald-300">
                           +{goal.rewardCorn}⚡ · +{goal.rewardCoins}🪙 · +{goal.rewardStars}★
-                          {goal.rewardGold > 0 ? ` · +${goal.rewardGold}💎` : ''}
+                          {goal.rewardAMF > 0 ? ` · +${goal.rewardAMF}💎` : ''}
                         </div>
 
                         {claimed ? (

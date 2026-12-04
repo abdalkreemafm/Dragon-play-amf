@@ -111,7 +111,7 @@ export const AllianceShopPanel: React.FC<AllianceShopPanelProps> = ({
               !maxed &&
               state.corn >= cost.corn &&
               state.stars >= cost.stars &&
-              state.duckGold >= cost.gold &&
+              state.AMF >= cost.AMF &&
               state.stats.medals >= cost.medals;
 
             return (
@@ -143,9 +143,9 @@ export const AllianceShopPanel: React.FC<AllianceShopPanelProps> = ({
                           {cost.stars}★
                         </span>
                       )}
-                      {cost.gold > 0 && (
-                        <span className={state.duckGold >= cost.gold ? 'text-amber-200' : 'text-rose-400'}>
-                          {cost.gold} ذهب
+                      {cost.AMF > 0 && (
+                        <span className={state.AMF >= cost.AMF ? 'text-amber-200' : 'text-rose-400'}>
+                          {cost.AMF} ذهب
                         </span>
                       )}
                       {cost.medals > 0 && (
@@ -189,7 +189,7 @@ export const AllianceShopPanel: React.FC<AllianceShopPanelProps> = ({
             const hoursLeft = until > nowTs ? Math.ceil((until - nowTs) / 3600000) : 0;
             const canAfford =
               state.corn >= offer.cornCost &&
-              state.duckGold >= offer.goldCost &&
+              state.AMF >= offer.amfCost &&
               state.stats.medals >= offer.medalsCost &&
               state.stars >= offer.starsCost;
 
@@ -214,9 +214,9 @@ export const AllianceShopPanel: React.FC<AllianceShopPanelProps> = ({
                         {offer.cornCost}⚡
                       </span>
                     )}
-                    {offer.goldCost > 0 && (
-                      <span className={state.duckGold >= offer.goldCost ? 'text-amber-200' : 'text-rose-400'}>
-                        {offer.goldCost} ذهب
+                    {offer.amfCost > 0 && (
+                      <span className={state.AMF >= offer.amfCost ? 'text-amber-200' : 'text-rose-400'}>
+                        {offer.amfCost} ذهب
                       </span>
                     )}
                     {offer.medalsCost > 0 && (
