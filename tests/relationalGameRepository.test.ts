@@ -23,6 +23,9 @@ function createFakeRepository() {
     async replaceInventory(playerId, rows) {
       calls.push(`inventory:${playerId}:${rows.length}`);
     },
+    async replacePlayerMissions(playerId, rows) {
+      calls.push(`missions:${playerId}:${rows.length}`);
+    },
   };
   return { repository, calls };
 }
@@ -48,4 +51,15 @@ test('relational service loads only the authenticated player core rows', async (
 
   assert.deepEqual(result, { kind: 'empty' });
   assert.deepEqual(calls, ['load']);
+});
+
+test('relational service replaces only the authenticated player mission progress', async () => {
+  const { repository, calls } = createFakeRepository();
+  const service = createRelationalGameService(repository);
+  const state = createInitialGameState();
+
+  const result = await service.saveMissions('player-1', state);
+
+  assert.equal(result.kind, 'saved');
+  assert.equal(calls[0], `missions:player-1:${state.dailyTasks.length}`);
 });

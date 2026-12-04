@@ -8,12 +8,18 @@ import {
   type RelationalInventoryRow,
   type RelationalWalletRow,
 } from './relationalGameState.ts';
+import {
+  buildRelationalMissionRows,
+  type RelationalMissionRows,
+  type RelationalPlayerMissionRow,
+} from './relationalMissionState.ts';
 
 export interface RelationalGameRepository {
   load: (playerId: string) => Promise<RelationalGameRows | null>;
   upsertWallet: (row: RelationalWalletRow) => Promise<void>;
   replaceDragons: (playerId: string, rows: RelationalDragonRow[]) => Promise<void>;
   replaceInventory: (playerId: string, rows: RelationalInventoryRow[]) => Promise<void>;
+  replacePlayerMissions: (playerId: string, rows: RelationalPlayerMissionRow[]) => Promise<void>;
 }
 
 export type RelationalCoreResult =
@@ -36,6 +42,13 @@ export function createRelationalGameService(repository: RelationalGameRepository
       await repository.upsertWallet(rows.wallet);
       await repository.replaceDragons(playerId, rows.dragons);
       await repository.replaceInventory(playerId, rows.inventory);
+      return { kind: 'saved' };
+    },
+
+    async saveMissions(playerId: string | null, state: GameState): Promise<RelationalCoreResult> {
+      if (!playerId) return { kind: 'unavailable', reason: 'NO_PLAYER' };
+      const rows: RelationalMissionRows = buildRelationalMissionRows(playerId, state);
+      await repository.replacePlayerMissions(playerId, rows.playerMissions);
       return { kind: 'saved' };
     },
   };
@@ -82,6 +95,14 @@ export function createSupabaseRelationalRepository(client: SupabaseClient): Rela
       if (deleteError) throw deleteError;
       if (!rows.length) return;
       const { error: insertError } = await client.from('inventory').insert(rows);
+      if (insertError) throw insertError;
+    },
+
+    async replacePlayerMissions(playerId, rows) {
+      const { error: deleteError } = await client.from('player_missions').delete().eq('player_id', playerId);
+      if (deleteError) throw deleteError;
+      if (!rows.length) return;
+      const { error: insertError } = await client.from('player_missions').insert(rows);
       if (insertError) throw insertError;
     },
   };

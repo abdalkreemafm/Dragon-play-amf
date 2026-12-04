@@ -762,7 +762,10 @@ export function useGameController() {
       const snapshot = writeCompactedSave(stateToSave ?? latestStateRef.current);
       if (cloudSaveReadyRef.current && cloudPlayerIdRef.current) {
         if (relationalGameService) {
-          void relationalGameService.saveCore(cloudPlayerIdRef.current, snapshot).catch(() => {
+          void Promise.all([
+            relationalGameService.saveCore(cloudPlayerIdRef.current, snapshot),
+            relationalGameService.saveMissions(cloudPlayerIdRef.current, snapshot),
+          ]).catch(() => {
             // Keep the snapshot path available until the relational write is healthy.
           });
         }
