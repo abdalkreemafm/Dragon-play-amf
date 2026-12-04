@@ -73,9 +73,12 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
-import { createPlayerSaveService } from '../services/playerSaveService';
 import { getRelationalGameService } from '../services/relationalGameRepository';
-import { getRelationalPlayerStateService } from '../services/relationalPlayerStateService';
+import {
+  getRelationalPlayerStateService,
+  type RelationalStateLoadResult,
+  type RelationalStateSaveResult,
+} from '../services/relationalPlayerStateService';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -197,11 +200,10 @@ function playReceiptHaptic(haptic?: HapticKind) {
 export function useGameController() {
   const [initialLoaded] = useState(() => loadSavedState());
   const [playerSaveService] = useState(() =>
-    getRelationalPlayerStateService() ?? createPlayerSaveService({
-      get: async () => null,
-      insert: async () => ({ stateVersion: 1 }),
-      updateIfVersion: async () => ({ kind: 'conflict', gameState: null, stateVersion: null }),
-    }, { available: false }),
+    getRelationalPlayerStateService() ?? {
+      load: async (): Promise<RelationalStateLoadResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
+      save: async (): Promise<RelationalStateSaveResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
+    },
   );
   const [relationalGameService] = useState(() => getRelationalGameService());
   const [screen, setScreen] = useState<AppScreen>('TITLE');

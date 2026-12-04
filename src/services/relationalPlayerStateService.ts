@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { GameState } from '../types/game.ts';
 import { loadSavedState } from '../engine/storage.ts';
-import type { PlayerSaveLoadResult, PlayerSaveResult } from './playerSaveService.ts';
 import { createRelationalGameService, createSupabaseRelationalRepository } from './relationalGameRepository.ts';
 import {
   RELATIONAL_SECTIONS,
@@ -12,6 +11,16 @@ import {
   type RelationalSectionRow,
 } from './relationalStateSections.ts';
 import { getSupabaseBrowserClient } from './supabaseClient.ts';
+
+export type RelationalStateLoadResult =
+  | { kind: 'unavailable'; reason: 'NO_PLAYER' | 'NO_CLIENT' }
+  | { kind: 'empty' }
+  | { kind: 'found'; gameState: GameState; stateVersion: number };
+
+export type RelationalStateSaveResult =
+  | { kind: 'unavailable'; reason: 'NO_PLAYER' | 'NO_CLIENT' }
+  | { kind: 'saved'; stateVersion: number }
+  | { kind: 'conflict'; gameState: GameState | null; stateVersion: number | null };
 
 interface SectionRepository {
   load: (playerId: string) => Promise<RelationalSectionRow[]>;
@@ -50,7 +59,7 @@ export function createRelationalPlayerStateService(
   const core = createRelationalGameService(createSupabaseRelationalRepository(client));
 
   return {
-    async load(playerId: string | null): Promise<PlayerSaveLoadResult> {
+    async load(playerId: string | null): Promise<RelationalStateLoadResult> {
       if (!playerId) return { kind: 'unavailable', reason: 'NO_PLAYER' };
       const [coreResult, sectionRows] = await Promise.all([
         core.loadCore(playerId),
@@ -74,7 +83,7 @@ export function createRelationalPlayerStateService(
       return { kind: 'found', gameState: merged, stateVersion };
     },
 
-    async save(playerId: string | null, state: GameState, currentVersion: number | null): Promise<PlayerSaveResult> {
+    async save(playerId: string | null, state: GameState, currentVersion: number | null): Promise<RelationalStateSaveResult> {
       if (!playerId) return { kind: 'unavailable', reason: 'NO_PLAYER' };
       const version = (currentVersion ?? 0) + 1;
       const rows = splitGameState(state);
