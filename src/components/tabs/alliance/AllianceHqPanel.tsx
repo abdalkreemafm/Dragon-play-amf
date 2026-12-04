@@ -126,7 +126,7 @@ export const AllianceHqPanel: React.FC<AllianceHqPanelProps> = ({
           <div className="rounded-xl bg-slate-950/75 border border-slate-800 py-1.5 px-2">
             <div className="text-[9.5px] text-slate-400">ذهب الخزينة</div>
             <div className="text-xs font-black text-amber-300">
-              {ledger.vaultGold} 💎
+              {ledger.vaultAMF} 💎
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/75 border border-slate-800 py-1.5 px-2">
@@ -175,8 +175,8 @@ export const AllianceHqPanel: React.FC<AllianceHqPanelProps> = ({
               const canAfford =
                 donationsToday < ALLIANCE_DAILY_LIMITS.MAX_DONATIONS_PER_DAY &&
                 state.corn >= tier.energyCost &&
-                state.duckGold >= tier.goldCost;
-              const isGold = tier.goldCost > 0;
+                state.AMF >= tier.amfCost;
+              const isGold = tier.amfCost > 0;
               const isTitan = tier.id === 'CORN_TITAN';
               return (
                 <button
@@ -202,7 +202,7 @@ export const AllianceHqPanel: React.FC<AllianceHqPanelProps> = ({
                         isGold ? 'text-sky-300' : 'text-amber-300'
                       }`}
                     >
-                      {isGold ? `${tier.goldCost} 💎` : `${tier.energyCost.toLocaleString()}⚡`}
+                      {isGold ? `${tier.amfCost} 💎` : `${tier.energyCost.toLocaleString()}⚡`}
                     </span>
                   </div>
                   <div className="text-[10px] font-mono-num text-emerald-300 font-bold">

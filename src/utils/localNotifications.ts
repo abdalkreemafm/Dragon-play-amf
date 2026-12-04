@@ -130,34 +130,18 @@ export function isAppBackgrounded(): boolean {
   return false;
 }
 
+let notifiedTags: Record<string, number> = {};
+
 function readNotifiedTags(): Record<string, number> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(NOTIFIED_TAGS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, number>;
-    const cutoff = Date.now() - 48 * 60 * 60 * 1000;
-    const cleaned: Record<string, number> = {};
-    for (const [key, ts] of Object.entries(parsed)) {
-      if (typeof ts === 'number' && ts > cutoff) {
-        cleaned[key] = ts;
-      }
-    }
-    return cleaned;
-  } catch {
-    return {};
-  }
+  const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+  notifiedTags = Object.fromEntries(
+    Object.entries(notifiedTags).filter(([, ts]) => typeof ts === 'number' && ts > cutoff),
+  );
+  return { ...notifiedTags };
 }
 
 function writeNotifiedTag(tag: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const tags = readNotifiedTags();
-    tags[tag] = Date.now();
-    window.localStorage.setItem(NOTIFIED_TAGS_STORAGE_KEY, JSON.stringify(tags));
-  } catch {
-    // Ignore storage quota errors
-  }
+  notifiedTags = { ...readNotifiedTags(), [tag]: Date.now() };
 }
 
 function wasRecentlyNotified(tag: string, windowMs: number): boolean {
@@ -167,25 +151,14 @@ function wasRecentlyNotified(tag: string, windowMs: number): boolean {
   return Date.now() - prev < windowMs;
 }
 
+let scheduledQueue: ScheduledLocalNotification[] = [];
+
 function readScheduledQueue(): ScheduledLocalNotification[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(SCHEDULED_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return [...scheduledQueue];
 }
 
 function writeScheduledQueue(items: ScheduledLocalNotification[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(SCHEDULED_STORAGE_KEY, JSON.stringify(items.slice(0, 60)));
-  } catch {
-    // Ignore storage errors
-  }
+  scheduledQueue = items.slice(0, 60);
 }
 
 export function isCategoryAllowed(

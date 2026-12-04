@@ -43,7 +43,7 @@ export interface CentralActionReceipt {
   message?: string;
   actualCornDelta?: number;
   actualStarsDelta?: number;
-  actualGoldDelta?: number;
+  actualAMFDelta?: number;
   actualDmdDelta?: number;
   sound?: SoundEffectKind;
   haptic?: HapticKind;
@@ -102,7 +102,7 @@ export type CentralGameAction =
   | { type: 'FUND_ALLIANCE_TECH'; techId: AllianceTechId; mode: 'ENERGY_SMALL' | 'ENERGY_CONVOY' | 'POOL' }
   | { type: 'CONVERT_BLESSING_TO_RESEARCH'; godId: string; targetTechId: AllianceTechId }
   | { type: 'START_ALLIANCE_RESEARCH'; techId: AllianceTechId }
-  | { type: 'SPEEDUP_ALLIANCE_RESEARCH'; mode: 'FREE' | 'GOLD_6H' | 'GOLD_24H' }
+  | { type: 'SPEEDUP_ALLIANCE_RESEARCH'; mode: 'FREE' | 'GOLD_6H' | 'AMF_24H' }
   | {
       type: 'UPDATE_ALLIANCE_IDENTITY_LOCAL';
       packName: string;
@@ -153,7 +153,7 @@ export type CentralGameAction =
       rewardStars: number;
       leaguePts: number;
       xp: number;
-      gold: number;
+      AMF: number;
       rewardMedals?: number;
     }
   | {
@@ -166,7 +166,7 @@ export type CentralGameAction =
     }
   | { type: 'CLAIM_DAILY_LEAGUE' }
   | { type: 'ROTATE_WEEKEND_EVENT' }
-  | { type: 'ACTIVATE_GOD'; godId: string; payWith: 'gold' | 'stars' }
+  | { type: 'ACTIVATE_GOD'; godId: string; payWith: 'AMF' | 'stars' }
   | { type: 'BUY_STORE_PACKAGE'; packageId: string }
   | { type: 'WATCH_REWARDED_AD'; kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup'; adId?: string }
   | {

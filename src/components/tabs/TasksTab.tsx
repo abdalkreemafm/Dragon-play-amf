@@ -310,7 +310,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     الرتبة {playerTier} · المهام المنجزة اليوم: {completedTasksCount}/5
                   </div>
                   <div className="text-[11px] font-mono-num text-slate-300">
-                    رصيد AMF: {state.dmdTotal.toFixed(3)} · أكمل مهمتين أو بلُغ 0.50 AMF لفتح المكافآت
+                    رصيد AMF: {state.AMF.toFixed(3)} · أكمل مهمتين أو بلُغ 0.50 AMF لفتح المكافآت
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     {[
@@ -327,7 +327,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                         title: '280 طعام تنين 🍖',
                         corn: 280,
                         eggs: 0,
-                        unlocked: state.dmdTotal >= 0.5 || playerTier >= 3,
+                        unlocked: state.AMF >= 0.5 || playerTier >= 3,
                         lockLabel: '0.50 AMF أو رتبة 3',
                       },
                     ].map((rw) => {
@@ -399,13 +399,13 @@ export const TasksTab: React.FC<TasksTabProps> = ({
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-display text-sm font-black text-white">مكافآت الشرف</h3>
               <span className="font-mono-num text-xs font-bold text-amber-300">
-                رسائل الشرف: {state.stats.honorLetters}
+                رسائل الشرف: {state.stats.medals}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2">
               {HONOR_PACKS_REGISTRY.map((pack) => {
                 const claimed = state.claimedHonorPacks.includes(pack.id);
-                const canAfford = state.stats.honorLetters >= pack.costLetters;
+                const canAfford = state.stats.medals >= pack.medalsCost;
                 return (
                   <div
                     key={pack.id}
@@ -430,7 +430,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                             : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                       }`}
                     >
-                      {claimed ? 'تم الاستلام' : pack.costLetters === 0 ? 'مجانا' : `${pack.costLetters} ✉️`}
+                      {claimed ? 'تم الاستلام' : pack.medalsCost === 0 ? 'مجانا' : `${pack.medalsCost} ✉️`}
                     </button>
                   </div>
                 );

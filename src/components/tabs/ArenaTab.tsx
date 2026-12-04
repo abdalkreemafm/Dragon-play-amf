@@ -39,7 +39,7 @@ interface ArenaTabProps {
     rewardStars: number,
     leaguePts: number,
     xp: number,
-    gold: number,
+    AMF: number,
     rewardMedals?: number
   ) => void;
   onRaceResult: (place: number, rewardCorn: number, rewardStars: number, leaguePts: number, xp: number) => void;
@@ -147,7 +147,7 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
 
   const combatStats = getDuckCombatStats(
     activeDuck,
-    state.dmdTotal,
+    state.AMF,
     state.pack.joined,
     state.pack.power,
     state.pack.talents,
@@ -1198,7 +1198,7 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                       {tier.dailyStars > 0 && (
                         <>+{tier.dailyStars} <StarIcon className="w-3 h-3" /> · </>
                       )}
-                      +{tier.dailyGold} <GoldIcon className="w-3 h-3" />
+                      +{tier.dailyAMF} <GoldIcon className="w-3 h-3" />
                     </div>
                   </div>
                 </div>

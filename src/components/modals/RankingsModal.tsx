@@ -67,7 +67,7 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
     if (!lead) return 0;
     return getDuckCombatStats(
       lead,
-      state.dmdTotal,
+      state.AMF,
       state.pack.joined,
       state.pack.power,
       state.pack.talents,
@@ -89,7 +89,7 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
         avatarUrl: lead?.skin ?? 'aqua',
         powerRating: selfPowerRating,
         leaguePoints: state.league.points,
-        dmdTotal: state.dmdTotal,
+        AMF: state.AMF,
         tournamentScore: state.tournament.score,
         totalFeeds: state.stats.totalFeeds,
         allianceName: state.pack.joined ? state.pack.packName : '',
@@ -103,7 +103,7 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
     }
     return list.sort((a, b) => {
       if (playerSort === 'LEAGUE') return b.leaguePoints - a.leaguePoints || b.powerRating - a.powerRating;
-      if (playerSort === 'AMF') return b.dmdTotal - a.dmdTotal || b.powerRating - a.powerRating;
+      if (playerSort === 'AMF') return b.AMF - a.AMF || b.powerRating - a.powerRating;
       return b.powerRating - a.powerRating || b.leaguePoints - a.leaguePoints;
     });
   }, [leaderboardPlayers, currentUid, state, playerSort]);
@@ -303,7 +303,7 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
                           {playerSort === 'LEAGUE'
                             ? `${p.leaguePoints.toLocaleString()} 🏆`
                             : playerSort === 'AMF'
-                              ? `${p.dmdTotal.toFixed(2)} AMF`
+                              ? `${p.AMF.toFixed(2)} AMF`
                               : `${p.powerRating.toLocaleString()} ⚡`}
                         </div>
                         <div className="text-[10px] text-slate-400">

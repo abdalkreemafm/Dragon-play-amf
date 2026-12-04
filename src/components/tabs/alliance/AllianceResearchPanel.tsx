@@ -29,7 +29,7 @@ interface AllianceResearchPanelProps {
   onConvertBlessingToResearch: (godId: string, targetTechId: AllianceTechId) => void;
   onFundAllianceTech: (techId: AllianceTechId, mode: 'ENERGY_SMALL' | 'ENERGY_CONVOY' | 'POOL') => void;
   onStartAllianceResearch: (techId: AllianceTechId) => void;
-  onSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'GOLD_24H') => void;
+  onSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'AMF_24H') => void;
   onSendQuickAllianceInvite: (
     text: string,
     actionSubTab?: 'HQ' | 'MAP' | 'RESEARCH' | 'MISSIONS' | 'ROSTER',
@@ -79,7 +79,7 @@ export const AllianceResearchPanel: React.FC<AllianceResearchPanelProps> = ({
           </div>
           <div className="rounded-xl bg-slate-950/75 border border-slate-800 py-1.5">
             <div className="text-slate-400">ذهب الخزينة</div>
-            <div className="font-black text-amber-300">{ledger.vaultGold} 💎</div>
+            <div className="font-black text-amber-300">{ledger.vaultAMF} 💎</div>
           </div>
           <div className="rounded-xl bg-slate-950/75 border border-slate-800 py-1.5">
             <div className="text-slate-400">تسريع الانتظار</div>
@@ -227,10 +227,10 @@ export const AllianceResearchPanel: React.FC<AllianceResearchPanelProps> = ({
                 فزعة -1س ({12 - activeResearch.helpsReceived}/12)
               </button>
               <button
-                disabled={state.duckGold < 1}
+                disabled={state.AMF < 1}
                 onClick={() => onSpeedupAllianceResearch('GOLD_6H')}
                 className={`py-2 px-1.5 rounded-xl text-[10.5px] font-black ${
-                  state.duckGold >= 1
+                  state.AMF >= 1
                     ? 'bg-amber-400 text-slate-950 hover:brightness-105 cursor-pointer'
                     : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                 }`}
@@ -238,10 +238,10 @@ export const AllianceResearchPanel: React.FC<AllianceResearchPanelProps> = ({
                 تسريع -6س (1💎)
               </button>
               <button
-                disabled={state.duckGold < 3}
-                onClick={() => onSpeedupAllianceResearch('GOLD_24H')}
+                disabled={state.AMF < 3}
+                onClick={() => onSpeedupAllianceResearch('AMF_24H')}
                 className={`py-2 px-1.5 rounded-xl text-[10.5px] font-black ${
-                  state.duckGold >= 3
+                  state.AMF >= 3
                     ? 'bg-rose-500 text-white hover:brightness-110 cursor-pointer'
                     : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                 }`}
@@ -288,7 +288,7 @@ export const AllianceResearchPanel: React.FC<AllianceResearchPanelProps> = ({
             !activeResearch &&
             pointsComplete &&
             pack.treasuryCorn >= req.requiredVaultCorn &&
-            ledger.vaultGold >= req.requiredVaultGold;
+            ledger.vaultAMF >= req.requiredVaultAMF;
 
           return (
             <div
@@ -360,16 +360,16 @@ export const AllianceResearchPanel: React.FC<AllianceResearchPanelProps> = ({
                         >
                           {req.requiredVaultCorn.toLocaleString()}⚡
                         </strong>
-                        {req.requiredVaultGold > 0 && (
+                        {req.requiredVaultAMF > 0 && (
                           <strong
                             className={
-                              ledger.vaultGold >= req.requiredVaultGold
+                              ledger.vaultAMF >= req.requiredVaultAMF
                                 ? 'text-amber-300'
                                 : 'text-rose-400'
                             }
                           >
                             {' '}
-                            + {req.requiredVaultGold}💎
+                            + {req.requiredVaultAMF}💎
                           </strong>
                         )}
                       </span>

@@ -96,7 +96,7 @@ export interface TreasuryState {
   totalPurchases: number;
   dailyDateKey?: string;
   barterStarsToday?: number;
-  barterGoldToday?: number;
+  barterAMFToday?: number;
   arenaFullWinsToday?: number;
   energyEarnedToday?: number;
   energyBurnedToday?: number;
@@ -147,7 +147,7 @@ export interface GodCard {
   name: string;
   subtitle: string;
   bonusDesc: string;
-  goldCost: number;
+  amfCost: number;
   starCost: number;
   owned: boolean;
   active: boolean;
@@ -345,7 +345,7 @@ export interface PlayerLeaderboardEntry {
   avatarUrl?: string;
   powerRating: number;
   leaguePoints: number;
-  dmdTotal: number;
+  AMF: number;
   tournamentScore?: number;
   totalFeeds?: number;
   allianceName?: string;
@@ -598,13 +598,13 @@ export interface AllianceOccupiedSite {
 
 export interface AllianceLedger {
   techPointsPool: number;
-  vaultGold: number;
+  vaultAMF: number;
   playerEnergyDonated: number;
-  playerGoldDonated: number;
+  playerAMFDonated: number;
   playerTechDonated: number;
   playerRallyContrib: number;
   allianceTotalEnergyDonated: number;
-  allianceTotalGoldDonated: number;
+  allianceTotalAMFDonated: number;
   ralliesWon: number;
   pyramidsCaptured: number;
   totalDividendsClaimed?: number;
@@ -633,7 +633,7 @@ export interface AllianceRewardPool {
   corn: number;
   allianceCoins: number;
   stars: number;
-  duckGold: number;
+  AMF: number;
   cycleNumber: number;
 }
 
@@ -696,7 +696,6 @@ export interface PackState {
 export interface WalletState {
   connected: boolean;
   address: string;
-  gram: number;
 }
 
 export interface TournamentState {
@@ -734,8 +733,6 @@ export interface GameStats {
   totalDucksMerged: number;
   hearts: number;
   medals: number;
-  honorLetters: number;
-  coinsOfChange: number;
   keys: number;
   wheelSpins: number;
   traderDeals: number;
@@ -755,12 +752,10 @@ export interface GameStats {
 export interface RewardBundle {
   corn?: number;
   stars?: number;
-  duckGold?: number;
+  AMF?: number;
   medals?: number;
   hearts?: number;
   keys?: number;
-  honorLetters?: number;
-  coinsOfChange?: number;
   battlePassXp?: number;
   autoMergeBoosters?: number;
   hammerBoosters?: number;
@@ -828,7 +823,7 @@ export interface TreasureStepConfig {
 export interface HonorPackConfig {
   id: string;
   titleAr: string;
-  costLetters: number;
+  medalsCost: number;
   rewardDescAr: string;
   reward: RewardBundle;
 }
@@ -909,8 +904,7 @@ export interface GameState {
   username: string;
   corn: number; // Energy / Feeding Grains (الطاقة)
   stars: number; // Progression & Star Customization currency (النجوم)
-  duckGold: number; // Dragon Relics / Gold (ذهب التنانين)
-  dmdTotal: number; // Wallet DMD credited from ★1-10 customization, awaiting official exchange event
+  AMF: number; // AMF balance (the unified former gold/DMD balance)
   breedingEggs?: number; // Legacy counter preserved for existing XL upgrades
   luckyBreedingEggs?: LuckyBreedingEgg[]; // Lucky eggs awarded on completing 24h breeding
   ducks: Duck[];

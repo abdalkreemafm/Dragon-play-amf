@@ -71,7 +71,7 @@ interface AllianceRosterPanelProps {
   onDistributeAllianceDividends: () => void;
   onClaimTreasureStep: (threshold: number, stepNumber: number) => void;
   onConvertBlessingToResearch: (godId: string, targetTechId: AllianceTechId) => void;
-  onActivateGod: (godId: string, payWith: 'gold' | 'stars') => void;
+  onActivateGod: (godId: string, payWith: 'AMF' | 'stars') => void;
   onOpenExchangeGold: () => void;
 }
 
@@ -554,7 +554,7 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
               <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-1.5">
                 <div className="text-[9.5px] text-slate-400">ذهب</div>
                 <div className="text-xs font-black text-sky-300">
-                  {dividendBreakdown.pool.duckGold}💎
+                  {dividendBreakdown.pool.AMF}💎
                 </div>
               </div>
             </div>
@@ -572,7 +572,7 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
                 <div className="text-[10px] text-emerald-300 font-bold">
                   حصتك: +{dividendBreakdown.playerShare.cornShare.toLocaleString()}🍖 · +
                   {dividendBreakdown.playerShare.coinsShare}🪙 · +
-                  {dividendBreakdown.playerShare.goldShare}💎
+                  {dividendBreakdown.playerShare.amfShare}💎
                 </div>
               </div>
 
@@ -717,7 +717,7 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5 font-mono-num text-xs font-bold text-amber-300">
                   <GoldIcon className="w-4 h-4" />
-                  <span>{state.duckGold} ذهب</span>
+                  <span>{state.AMF} ذهب</span>
                 </div>
               </div>
 
@@ -769,19 +769,19 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
                       <button
-                        disabled={state.duckGold < currentGod.goldCost}
+                        disabled={state.AMF < currentGod.amfCost}
                         onClick={() => {
                           soundFX.playGodConfirm();
-                          onActivateGod(currentGod.id, 'gold');
+                          onActivateGod(currentGod.id, 'AMF');
                         }}
                         className={`py-2 rounded-xl font-black text-xs flex items-center justify-center gap-1 ${
-                          state.duckGold >= currentGod.goldCost
+                          state.AMF >= currentGod.amfCost
                             ? 'bg-amber-400 text-slate-950 cursor-pointer'
                             : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                         }`}
                       >
                         <GoldIcon className="w-3.5 h-3.5" />
-                        <span className="font-mono-num">{currentGod.goldCost}</span>
+                        <span className="font-mono-num">{currentGod.amfCost}</span>
                       </button>
                       <button
                         disabled={state.stars < currentGod.starCost}

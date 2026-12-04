@@ -220,7 +220,7 @@ export function useGameController() {
     () => getLocalNotificationPermissionState()
   );
 
-  // Pure Local Browser State (no Firebase/Firestore/Auth, localStorage-only)
+  // Transient session state; durable state is loaded from Supabase.
   const [tgUserInfo] = useState<{ id?: number; username?: string } | null>(() => {
     const u = getTelegramUser();
     return u ? { id: u.id, username: u.username } : null;
@@ -259,7 +259,7 @@ export function useGameController() {
         avatarUrl: active?.skin ?? 'aqua',
         powerRating: selfPowerTotal,
         leaguePoints: state.league.points,
-        dmdTotal: state.dmdTotal,
+        AMF: state.AMF,
         tournamentScore: state.tournament.score,
         totalFeeds: state.stats.totalFeeds,
         allianceName: state.pack.joined ? state.pack.packName : '',
@@ -277,7 +277,7 @@ export function useGameController() {
     state.ducks,
     state.activeDuckIndex,
     state.league.points,
-    state.dmdTotal,
+    state.AMF,
     state.tournament.score,
     state.stats.totalFeeds,
     state.pack.joined,
@@ -757,30 +757,29 @@ export function useGameController() {
       saveTimerRef.current = null;
     }
     try {
-      const snapshot = stateToSave ?? latestStateRef.current;
-      writeCompactedSave(snapshot);
-      dirtySaveRef.current = false;
-      setHasSave(true);
+      const snapshot = writeCompactedSave(stateToSave ?? latestStateRef.current);
       if (cloudSaveReadyRef.current && cloudPlayerIdRef.current) {
         void playerSaveService
           .save(cloudPlayerIdRef.current, snapshot, cloudStateVersionRef.current)
           .then((result) => {
             if (result.kind === 'saved') {
               cloudStateVersionRef.current = result.stateVersion;
+              dirtySaveRef.current = false;
+              setHasSave(true);
             } else if (result.kind === 'conflict') {
               cloudSaveReadyRef.current = false;
             }
           })
           .catch(() => {
-            // localStorage remains the fallback when the cloud is temporarily unavailable
+            // Keep the current state in memory until the cloud is available again.
           });
       }
     } catch {
-      // ignore storage quota
+      // Keep the current state in memory if compaction fails.
     }
   }, [playerSaveService]);
 
-  // Telegram Init (purely client-side, localStorage-only, zero backend/Google Cloud calls)
+  // Telegram initialization is transient; save data remains cloud-backed.
   useEffect(() => {
     const cleanup = initTelegramWebApp();
     const tgUser = getTelegramUser();
@@ -812,10 +811,9 @@ export function useGameController() {
         cloudPlayerIdRef.current = bootstrap.profileId;
         if (cloud.kind === 'found') {
           cloudStateVersionRef.current = cloud.stateVersion;
-          writeCompactedSave(cloud.gameState);
-          const restored = loadSavedState();
-          latestStateRef.current = restored.state;
-          setState(restored.state);
+          const restored = writeCompactedSave(cloud.gameState);
+          latestStateRef.current = restored;
+          setState(restored);
           setHasSave(true);
           dirtySaveRef.current = false;
         } else if (cloud.kind === 'empty') {
@@ -1081,7 +1079,7 @@ export function useGameController() {
     handleNotificationNavigate,
   ]);
 
-  // Local Auction Expiry Watcher (pure browser localStorage, zero server polling)
+  // Auction expiry watcher for the current session
   useEffect(() => {
     if (screen !== 'PLAYING') return;
     const expiryWatchId = setInterval(() => {
@@ -1244,7 +1242,7 @@ export function useGameController() {
     }
   }, [initialLoaded.offlineDmdEarned, offlineNoticeShown, showToast]);
 
-  // === LOCAL ALLIANCE & BATTLE HANDLERS (localStorage-only) ===
+  // === IN-MEMORY ALLIANCE & BATTLE HANDLERS ===
   const handleRefreshAlliances = useCallback(() => {
     setAllianceDirectory(loadLocalAlliances());
   }, []);
@@ -1636,7 +1634,7 @@ export function useGameController() {
       rewardStars: number,
       leaguePts: number,
       xp: number,
-      gold: number,
+      AMF: number,
       rewardMedals = 0
     ) => {
       runCentralAction(
@@ -1647,7 +1645,7 @@ export function useGameController() {
           rewardStars,
           leaguePts,
           xp,
-          gold,
+          AMF,
           rewardMedals,
         },
         { silentToast: true }
@@ -1680,7 +1678,7 @@ export function useGameController() {
     shareViaTelegram(text, url);
   }, []);
 
-  // === LOCAL DRAGON AUCTION HANDLERS (localStorage-only) ===
+  // === IN-MEMORY DRAGON AUCTION HANDLERS ===
   const handleListDragonAuction = async (
     duckId: string,
     durationMin = 5
@@ -2669,7 +2667,7 @@ export function useGameController() {
       runAllianceSharedAction({ type: 'CONVERT_BLESSING_TO_RESEARCH', godId, targetTechId }),
     handleStartAllianceResearch: (techId: AllianceTechId) =>
       runAllianceSharedAction({ type: 'START_ALLIANCE_RESEARCH', techId }),
-    handleSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'GOLD_24H') =>
+    handleSpeedupAllianceResearch: (mode: 'FREE' | 'GOLD_6H' | 'AMF_24H') =>
       runAllianceSharedAction({ type: 'SPEEDUP_ALLIANCE_RESEARCH', mode }),
     handleStartAllianceRally: (
       targetId: string,
@@ -2725,7 +2723,7 @@ export function useGameController() {
     handleClaimAllAllianceGifts: () => runAllianceSharedAction({ type: 'CLAIM_ALL_ALLIANCE_GIFTS' }),
     handleBuyAllianceShopOffer: (offerId: AllianceShopOffer['id']) =>
       runCentralAction({ type: 'BUY_ALLIANCE_SHOP_OFFER', offerId }),
-    handleActivateGod: (godId: string, payWith: 'gold' | 'stars') =>
+    handleActivateGod: (godId: string, payWith: 'AMF' | 'stars') =>
       runCentralAction({ type: 'ACTIVATE_GOD', godId, payWith }),
     // Market & Auctions
     handleBuyStorePackage: (packageId: string) =>

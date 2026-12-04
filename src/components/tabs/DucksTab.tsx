@@ -327,14 +327,14 @@ export const DucksTab: React.FC<DucksTabProps> = ({
       activeDuck
         ? getDuckCombatStats(
             activeDuck,
-            state.dmdTotal,
+            state.AMF,
             state.pack.joined,
             state.pack.power,
             state.pack.talents,
             state.activeBuffs
           )
         : { maxHp: 0, attack: 0, critChance: 0, speed: 0, totalPowerScore: 0, dmdSynergyPct: 0, packSynergyPct: 0 },
-    [activeDuck, state.dmdTotal, state.pack.joined, state.pack.power, state.pack.talents, state.activeBuffs]
+    [activeDuck, state.AMF, state.pack.joined, state.pack.power, state.pack.talents, state.activeBuffs]
   );
 
   const totalVaultDmd = useMemo(
@@ -418,7 +418,7 @@ export const DucksTab: React.FC<DucksTabProps> = ({
             <div className="flex items-center gap-1.5">
               <DmdIcon className="w-5 h-5" />
               <span className="font-mono-num text-lg sm:text-2xl font-black tracking-tight text-white">
-                {state.dmdTotal.toFixed(2)}
+                {state.AMF.toFixed(2)}
               </span>
               <span className="text-[10px] font-black text-amber-300">AMF</span>
             </div>
