@@ -2513,6 +2513,7 @@ export function useGameController() {
         runCentralAction({
           type: 'GRANT_AD_CHAIN_REWARD',
           adIndex: res.granted.adIndex,
+          adId: String(res.granted.adIndex),
           food: res.granted.food,
           eggs: res.granted.eggs,
           speedupTier: res.granted.speedupTier,
@@ -2729,8 +2730,8 @@ export function useGameController() {
     // Market & Auctions
     handleBuyStorePackage: (packageId: string) =>
       runCentralAction({ type: 'BUY_STORE_PACKAGE', packageId }),
-    handleWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup') =>
-      runCentralAction({ type: 'WATCH_REWARDED_AD', kind }),
+    handleWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup', adId?: string) =>
+      runCentralAction({ type: 'WATCH_REWARDED_AD', kind, adId }),
     handleSellOwnDragon: (duckId: string, cornPrice: number) =>
       runCentralAction({ type: 'SELL_OWN_DRAGON', duckId, cornPrice }),
     handleBarterTrade: (tradeType: 'CORN_TO_STARS' | 'STARS_TO_CORN' | 'CORN_TO_GOLD') =>

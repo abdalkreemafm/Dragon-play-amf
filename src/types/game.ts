@@ -91,6 +91,7 @@ export interface TreasuryState {
   storeRevenueUsd: number;
   adRevenueUsd: number;
   adsWatchedToday: number;
+  claimedAdIds?: string[];
   maxAdsPerDay: number;
   totalPurchases: number;
   dailyDateKey?: string;
