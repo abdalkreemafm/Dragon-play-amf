@@ -11,13 +11,16 @@
 
 تم تطبيق migrations `202612040004_relational_game_schema.sql` و
 `202612040005_seed_daily_missions.sql` و
-`202612040006_player_state_sections.sql` على مشروع `dragon-play-amf`. وهي
+`202612040006_player_state_sections.sql` و
+`202612060001_drop_legacy_wallets.sql` و
+`202612060002_player_social_state.sql` على مشروع `dragon-play-amf`. وهي
 تنشئ أو تهيئ:
 
 - `player_wallets` للعملات الخمس فقط: `corn`, `stars`, `amf`, `alliance_coins`, `medals`.
 - `dragons` و`inventory`.
 - `missions` و`player_missions`.
 - `player_state_sections` لأقسام الحالة الثمانية.
+- `player_social_state` لحفظ المزادات والأسواق ودليل التحالفات بشكل دائم لكل لاعب.
 - `battles` و`battle_results`.
 - `leaderboard_snapshots`.
 - `auctions` و`auction_bids`.
@@ -32,9 +35,12 @@
 ## الحالة الحالية
 
 مسار اللعبة الحالي يستخدم `relationalGameRepository.ts` و
-`relationalPlayerStateService.ts` للحفظ والتحميل من الجداول العلائقية، ولا
-يقرأ أو يكتب `player_saves.game_state`. لا يُستخدم `localStorage` أو
-`sessionStorage`؛ والحالة غير المرتبطة بهوية مصادق عليها تبقى في الذاكرة فقط.
+`relationalPlayerStateService.ts` للحالة الأساسية، و
+`socialPersistenceService.ts` للمزادات والتحالفات. لا يقرأ أو يكتب
+`player_saves.game_state`. لا يُستخدم `localStorage` أو `sessionStorage`؛
+والحالة غير المرتبطة بهوية مصادق عليها تبقى في الذاكرة فقط. الحالة الاجتماعية
+تُحفظ كسnapshot سحابي لكل لاعب؛ أما التسوية التنافسية بين لاعبين فتحتاج مسارًا
+خادميًا transactional قبل تشغيل اقتصاد متعدد اللاعبين بالكامل.
 
 ## إعداد عميل المتصفح
 

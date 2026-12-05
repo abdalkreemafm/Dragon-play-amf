@@ -73,6 +73,7 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
+import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService';
 import {
   getRelationalPlayerStateService,
   type RelationalStateLoadResult,
@@ -106,9 +107,9 @@ import {
   loadLocalAuctionMarkets,
   loadLocalAuctions,
   loadSavedState,
-  saveLocalAlliances,
-  saveLocalAuctionMarkets,
-  saveLocalAuctions,
+  saveLocalAlliances as saveTransientAlliances,
+  saveLocalAuctionMarkets as saveTransientAuctionMarkets,
+  saveLocalAuctions as saveTransientAuctions,
   withBurnedEnergy,
   withBurnedStars,
   withEarnedEnergy,
@@ -340,6 +341,21 @@ export function useGameController() {
   const cloudPlayerIdRef = useRef<string | null>(null);
   const cloudStateVersionRef = useRef<number | null>(null);
   const cloudSaveReadyRef = useRef(false);
+  const [socialPersistence] = useState(() => getSocialPersistenceService());
+  const allianceDirectoryRef = useRef<RealAllianceDirectoryItem[]>(allianceDirectory);
+  allianceDirectoryRef.current = allianceDirectory;
+  const persistSocialSnapshot = useCallback((patch: Partial<SocialSnapshot>) => {
+    const snapshot: SocialSnapshot = {
+      auctions: patch.auctions ?? liveAuctionsRef.current,
+      auctionMarkets: patch.auctionMarkets ?? auctionMarketsRef.current,
+      allianceDirectory: patch.allianceDirectory ?? allianceDirectoryRef.current,
+    };
+    saveTransientAuctions(snapshot.auctions);
+    saveTransientAuctionMarkets(snapshot.auctionMarkets);
+    saveTransientAlliances(snapshot.allianceDirectory);
+    const playerId = cloudPlayerIdRef.current;
+    if (socialPersistence && playerId) void socialPersistence.save(playerId, snapshot).catch(() => undefined);
+  }, [socialPersistence]);
   const lastAllianceDonateAtRef = useRef<number>(0);
   const prevReadyTaskIdsRef = useRef<Set<string>>(
     new Set(
@@ -818,6 +834,26 @@ export function useGameController() {
         if (cancelled) return;
 
         cloudPlayerIdRef.current = bootstrap.profileId;
+        if (socialPersistence) {
+          try {
+            const social = await socialPersistence.load(bootstrap.profileId);
+            if (cancelled) return;
+            if (social.auctions.length > 0) {
+              setLiveAuctions(social.auctions);
+              liveAuctionsRef.current = social.auctions;
+            }
+            if (social.auctionMarkets.length > 0) {
+              setAuctionMarkets(social.auctionMarkets);
+              auctionMarketsRef.current = social.auctionMarkets;
+            }
+            if (social.allianceDirectory.length > 0) {
+              setAllianceDirectory(social.allianceDirectory);
+              allianceDirectoryRef.current = social.allianceDirectory;
+            }
+          } catch {
+            // Social state falls back to the in-memory initial snapshot until Supabase is available.
+          }
+        }
         if (cloud.kind === 'found') {
           cloudStateVersionRef.current = cloud.stateVersion;
           const restored = writeCompactedSave(cloud.gameState);
@@ -848,7 +884,7 @@ export function useGameController() {
     return () => {
       cancelled = true;
     };
-  }, [flushSaveNow, playerSaveService]);
+  }, [flushSaveNow, playerSaveService, socialPersistence]);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
   useEffect(() => {
@@ -1117,7 +1153,7 @@ export function useGameController() {
       });
       const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
       setLiveAuctions(normalized);
-      saveLocalAuctions(normalized);
+      persistSocialSnapshot({ auctions: normalized });
       const alerted = detectAndNotifyAuctionEvents(normalized, effectiveUidRef.current);
       checkAndRefundOutbidEscrow(normalized, effectiveUidRef.current, alerted);
     }, 2000);
@@ -1314,7 +1350,7 @@ export function useGameController() {
       joinConditions: data.joinConditions,
     };
     const nextDirectory = [newDirectoryItem, ...loadLocalAlliances().filter((a) => a.id !== allianceId)];
-    saveLocalAlliances(nextDirectory);
+    persistSocialSnapshot({ allianceDirectory: nextDirectory });
     setAllianceDirectory(nextDirectory);
 
     let grantedEnergy = 0;
@@ -1411,7 +1447,7 @@ export function useGameController() {
         ? { ...a, memberCount: Math.min(a.maxMembers, a.memberCount + 1), power: a.power + totalPower }
         : a
     );
-    saveLocalAlliances(nextDir);
+    persistSocialSnapshot({ allianceDirectory: nextDir });
     setAllianceDirectory(nextDir);
 
     const energyGrant = withEarnedEnergy(cur, 260);
@@ -1473,7 +1509,7 @@ export function useGameController() {
     if (!cur.pack.joined) return;
     if (cur.pack.allianceId) {
       const nextDir = loadLocalAlliances().filter((a) => a.id !== cur.pack.allianceId);
-      saveLocalAlliances(nextDir);
+      persistSocialSnapshot({ allianceDirectory: nextDir });
       setAllianceDirectory(nextDir);
     }
     runCentralAction({ type: 'LEAVE_PACK_LOCAL' });
@@ -1572,7 +1608,7 @@ export function useGameController() {
             }
           : a
       );
-      saveLocalAlliances(nextDir);
+      persistSocialSnapshot({ allianceDirectory: nextDir });
       setAllianceDirectory(nextDir);
     }
   };
@@ -1587,7 +1623,7 @@ export function useGameController() {
       const nextDir = loadLocalAlliances().map((a) =>
         a.id === p.allianceId && p.joinConditions ? { ...a, joinConditions: p.joinConditions } : a
       );
-      saveLocalAlliances(nextDir);
+      persistSocialSnapshot({ allianceDirectory: nextDir });
       setAllianceDirectory(nextDir);
     }
   };
@@ -1767,8 +1803,8 @@ export function useGameController() {
       auctionMarketsRef.current
     );
     setLiveAuctions(nextAuctions);
-    saveLocalAuctions(nextAuctions);
-    saveLocalAuctionMarkets(auctionMarketsRef.current);
+    persistSocialSnapshot({ auctions: nextAuctions });
+    persistSocialSnapshot({ auctionMarkets: auctionMarketsRef.current });
 
     const remainingDucks = normalizeDragonSlots(
       cur.ducks.filter((d) => d.id !== duckId),
@@ -1829,7 +1865,7 @@ export function useGameController() {
           : a
       );
       setLiveAuctions(updated);
-      saveLocalAuctions(updated);
+      persistSocialSnapshot({ auctions: updated });
       const nextState: GameState = {
         ...cur,
         corn: Math.max(0, cur.corn - bidPrice),
@@ -1867,7 +1903,7 @@ export function useGameController() {
           : a
       );
       setLiveAuctions(updated);
-      saveLocalAuctions(updated);
+      persistSocialSnapshot({ auctions: updated });
       const nextState: GameState = {
         ...cur,
         stars: Math.max(0, cur.stars - bidPrice),
@@ -1919,7 +1955,7 @@ export function useGameController() {
     );
     const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
     setLiveAuctions(normalized);
-    saveLocalAuctions(normalized);
+    persistSocialSnapshot({ auctions: normalized });
 
     const sz = auc.dragon.sizeTier ?? 'NORMAL';
     const lv = Math.max(1, Math.min(5, auc.dragon.level));
@@ -1991,7 +2027,7 @@ export function useGameController() {
     const updated = liveAuctionsRef.current.filter((a) => a.id !== auctionId);
     const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
     setLiveAuctions(normalized);
-    saveLocalAuctions(normalized);
+    persistSocialSnapshot({ auctions: normalized });
 
     const returnedId = auc.dragon.id || `dragon_ret_${Date.now()}`;
     const latest = latestStateRef.current;
@@ -2062,7 +2098,7 @@ export function useGameController() {
     const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
     prevAuctionsMapRef.current = new Map(normalized.map((a) => [a.id, a]));
     setLiveAuctions(normalized);
-    saveLocalAuctions(normalized);
+    persistSocialSnapshot({ auctions: normalized });
 
     const wonDragonId = auc.dragon.id || `dragon_won_p2p_${Date.now()}`;
     const latest = latestStateRef.current;
@@ -2151,7 +2187,7 @@ export function useGameController() {
     const normalized = normalizeDragonAuctionRecords(updated, auctionMarketsRef.current);
     prevAuctionsMapRef.current = new Map(normalized.map((a) => [a.id, a]));
     setLiveAuctions(normalized);
-    saveLocalAuctions(normalized);
+    persistSocialSnapshot({ auctions: normalized });
 
     const latest = latestStateRef.current;
     if (grossStars > 0) {
