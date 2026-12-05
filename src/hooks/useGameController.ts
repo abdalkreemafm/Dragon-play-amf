@@ -73,7 +73,6 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
-import { getRelationalGameService } from '../services/relationalGameRepository';
 import {
   getRelationalPlayerStateService,
   type RelationalStateLoadResult,
@@ -205,7 +204,6 @@ export function useGameController() {
       save: async (): Promise<RelationalStateSaveResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
     },
   );
-  const [relationalGameService] = useState(() => getRelationalGameService());
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
   const [godsInitialSubTab, setGodsInitialSubTab] = useState<GodsSubTab>('GODS');
@@ -770,14 +768,6 @@ export function useGameController() {
     try {
       const snapshot = writeCompactedSave(stateToSave ?? latestStateRef.current);
       if (cloudSaveReadyRef.current && cloudPlayerIdRef.current) {
-        if (relationalGameService) {
-          void Promise.all([
-            relationalGameService.saveCore(cloudPlayerIdRef.current, snapshot),
-            relationalGameService.saveMissions(cloudPlayerIdRef.current, snapshot),
-          ]).catch(() => {
-            // Keep the snapshot path available until the relational write is healthy.
-          });
-        }
         void playerSaveService
           .save(cloudPlayerIdRef.current, snapshot, cloudStateVersionRef.current)
           .then((result) => {
@@ -796,7 +786,7 @@ export function useGameController() {
     } catch {
       // Keep the current state in memory if compaction fails.
     }
-  }, [playerSaveService, relationalGameService]);
+  }, [playerSaveService]);
 
   // Telegram initialization is transient; save data remains cloud-backed.
   useEffect(() => {
